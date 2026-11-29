@@ -37,6 +37,10 @@ classifiers = [
 [tool.hatch.version]
 path = 'src/generative_redfoot/__init__.py'
 
+[tool.hatch.build.targets.sdist]
+# Explicit list: hatchling otherwise packs every file git does not ignore, including local, untracked ones
+include = ['/src/', '/tests/', '/examples/', '/README.md', '/CHANGELOG.md', '/LICENSE', '/pyproject.toml']
+
 [tool.hatch.build.targets.wheel]
 packages = ['src/generative_redfoot']
 
