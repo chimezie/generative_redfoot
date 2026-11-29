@@ -9,7 +9,9 @@ This module provides:
 '''
 
 import asyncio
+import importlib.util
 import logging
+import sys
 import tempfile
 import time
 from collections.abc import Mapping
@@ -49,6 +51,56 @@ def make_dispatcher() -> ParseDispatcher:
     dispatcher.register(MLXAPSModel)
     dispatcher.register(PDFRead)
     return dispatcher
+
+
+def _load_extension(value: str):
+    '''Load a .py extension file (resolved from the current directory) or an importable module name'''
+    if not value.endswith('.py'):
+        return importlib.import_module(value)
+    path = Path(value).resolve()
+    module_name = f'generative_redfoot_extension_{path.stem}'
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f'cannot load extension file {path}')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module  # dataclasses and type hints look the module up by name
+    sys.path.insert(0, str(path.parent))  # so the plugin can import modules beside it
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(module_name, None)
+        raise
+    finally:
+        try:
+            sys.path.remove(str(path.parent))
+        except ValueError:
+            pass
+    return module
+
+
+def _apply_extension(module, dispatcher: ParseDispatcher):
+    '''Apply a module's register(dispatcher) hook, or the classes in its BLOCKS iterable'''
+    register = getattr(module, 'register', None)
+    if callable(register):
+        register(dispatcher)
+        return
+    blocks = getattr(module, 'BLOCKS', None)
+    if blocks is not None:
+        for klass in blocks:
+            dispatcher.register(klass)
+        return
+    raise ValueError(f'{getattr(module, "__name__", module)!r} must define register(dispatcher) or BLOCKS')
+
+
+def load_extensions(extensions, dispatcher: ParseDispatcher, verbose: bool = False):
+    '''Load and apply each --extension value in order, turning any failure into a clean click error'''
+    for value in extensions:
+        try:
+            _apply_extension(_load_extension(value), dispatcher)
+        except Exception as exc:  # noqa: BLE001 (each extension failure becomes one clean error)
+            if verbose:
+                raise
+            raise click.ClickException(f'extension {value}: {exc}') from exc
 
 
 def make_program(
@@ -246,9 +298,26 @@ def configure_service_logging(server_config: dict) -> tuple[logging.Logger, str]
 )
 @click.option('--verbose/--no-verbose', default=False)
 @click.option('--variables', '-v', 'variables', type=(str, str), multiple=True)
+@click.option(
+    '--extension',
+    'extensions',
+    multiple=True,
+    metavar='MODULE',
+    help='Load block classes from a Python module or .py file (repeatable)',
+)
 @click.argument('pdl_file')
 def main(
-    temperature, repetition_penalty, top_k, top_p, max_tokens, min_p, trust_remote_code, verbose, variables, pdl_file
+    temperature,
+    repetition_penalty,
+    top_k,
+    top_p,
+    max_tokens,
+    min_p,
+    trust_remote_code,
+    verbose,
+    variables,
+    extensions,
+    pdl_file,
 ):
     '''
     Execute a PDL (Prompt Declaration Language) file: prepare any prefix caches defined in its `cache` section, run
@@ -269,6 +338,7 @@ def main(
     )
     backend = MLXBackend(trust_remote_code=trust_remote_code)
     dispatcher = make_dispatcher()
+    load_extensions(extensions, dispatcher, verbose)
     with open(pdl_file) as file:
         program_yaml = yaml.safe_load(file)
     base_dir = Path(pdl_file).resolve().parent
