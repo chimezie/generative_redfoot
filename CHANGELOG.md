@@ -55,6 +55,8 @@ on Apple Silicon (unit, integration, OCR, CLI and service runs). **Breaking chan
 - `examples/custom_block/`: adds a `critique_model` block as an `--extension` plugin, with no driver script
 - README: the annotated chained-calls image now has a text version in current syntax (`${ context_file }`,
   `prompts/` loom lookup), run by the test suite
+- README diagrams under `docs/`, drawn with open-diagram from JSON sources: a systems map (Object Model) and, under
+  "How an extension runs", how the `examples/custom_block/` plugin is registered, parsed and executed
 
 ### Changed
 - **Breaking:** requires Python 3.12+, mlx-lm >= 0.32, WordLoom >= 0.10.1; build backend is hatchling

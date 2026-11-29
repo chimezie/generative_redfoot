@@ -22,6 +22,7 @@ libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt 
   - [Chain of Thought (CoT) prefix](#chain-of-thought-cot-prefix)
   - [Abstractive proposition segmentation (APS)](#abstractive-proposition-segmentation-aps)
 - [Writing an extension](#writing-an-extension)
+  - [How an extension runs](#how-an-extension-runs)
 - [Examples](#examples)
 - [Environment variables](#environment-variables)
 - [Development and testing](#development-and-testing)
@@ -59,6 +60,11 @@ the prompts against the models specified in PDL.  This is done using any accumul
 
 The language of the PDL file can be extended with additional custom functionality, and 
 other LLM systems can handle the evaluation.
+
+The map below shows how the modules fit together: inputs come in through the CLI or the FastAPI service, the PDL
+interpreter dispatches each block, and extension blocks call the prompt loader and the generation backend.
+
+<img src="docs/systems_map.svg" alt="Systems map: inputs (PDL program, WordLoom prompts, PDF files, request bodies) flow through the CLI or FastAPI service into the PDL interpreter, which dispatches to extension blocks that use the prompt loader, PDF text extraction and the generation backend."/>
 
 ## Installation
 
@@ -699,6 +705,27 @@ assert run.result == 'HI'  # the backend and final context are on `run` too
 
 See [`examples/custom_block/`](examples/custom_block/) for a model subclass that critiques its own answer.
 
+### How an extension runs
+
+The two diagrams below follow that example, `generative_redfoot --extension plugin.py critique.pdl`, from start to
+finish.
+
+**Part 1, registering and parsing.**  The CLI builds a dispatcher holding the built-in blocks, loads `plugin.py`, and
+registers each class in its `BLOCKS` (appended to the resolution order).  It then builds the program: for each item in
+`text`, the dispatcher asks each registered class in turn (`dispatch_check`) whether it claims the item.  The
+`critique_model` key is claimed by `SelfCritiqueModel` because its `MODEL_KEY` names it, and the item's keys are
+checked against the class's `KEYS` before the block is built.
+
+<img src="docs/extension_registration.svg" alt="Part 1: plugin.py and critique.pdl go to the CLI, which registers SelfCritiqueModel with the ParseDispatcher and builds the program; parsing asks the dispatcher which class claims each item, giving a program of two text blocks and a SelfCritiqueModel block."/>
+
+**Part 2, executing.**  The two text items put the system and user messages into the context.  The custom block then
+runs its own `execute`: it evaluates `defs` and `parameters`, renders the critique request from the WordLoom file,
+generates an answer, appends that answer and the critique request, and generates a revision `revisions` times.  Only
+the final answer is contributed.  Model loading, caches and sampling come from the built-in `model` block it
+subclasses.
+
+<img src="docs/extension_execution.svg" alt="Part 2: the context's system and user messages feed five steps: evaluate inputs, build the critique request from critique.loom.toml, answer, critique and revise, and contribute the final answer; steps 3 and 4 call the generation backend."/>
+
 ## Examples
 
 [`examples/pdf_service/`](examples/pdf_service/) is a complete, runnable service: POST a PDF and get back a briefing.
@@ -808,6 +835,11 @@ See [AGENTS.md](AGENTS.md) for conventions.  Layout:
 | `src/generative_redfoot/prompts.py` | shared Wordloom loader |
 | `src/generative_redfoot/pdf_text.py` | PDF text / OCR extraction and its result cache |
 | `src/generative_redfoot/cli.py` | CLI, cache bootstrap, `build_app` (FastAPI) |
+| `docs/` | the README diagrams: a `.json` source for each, with the `.svg` and `.png` drawn from it |
+
+The diagrams are drawn with [open-diagram](https://pypi.org/project/open-diagram/) (`pip install open-diagram`, not a
+project dependency; the PNG needs Chrome or Chromium).  Edit the `.json` source, never the `.svg`, and redraw it when
+the code it shows changes (the CLI, `ParseDispatcher`, `extension_api.py` or `examples/custom_block/`).
 
 ## Upgrading from 0.2
 

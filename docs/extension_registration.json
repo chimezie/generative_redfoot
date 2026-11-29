@@ -1,0 +1,30 @@
+{"title": "Extending PDL, part 1: registering and parsing critique_model",
+ "subtitle": "generative_redfoot --extension plugin.py critique.pdl  (examples/custom_block)",
+ "columns": [
+  [{"id": "plugin", "title": "plugin.py", "sub": "the extension", "tiles": [
+     "class SelfCritiqueModel(MLXModelEvaluation)", "MODEL_KEY = 'critique_model'",
+     "KEYS: revisions, critique_prompts, critique_item", "BLOCKS = [SelfCritiqueModel]"], "cols": 1},
+   {"id": "pdl", "title": "critique.pdl", "sub": "the program", "sections": [
+     {"label": "text: messages", "tiles": ["system: You are a careful assistant", "user: How many primes between 10 and 30?"], "cols": 1},
+     {"label": "the custom block", "tiles": ["critique_model: Llama-3.2-3B-Instruct-4bit", "revisions: 1",
+       "critique_prompts: critique.loom.toml", "defs.criteria: arithmetic, range, missing items",
+       "parameters: max_tokens 300, temperature 0"], "cols": 1}]}],
+  [{"id": "cli", "title": "CLI", "sub": "cli.py", "tiles": [
+     "make_dispatcher(): built-in blocks", "load_extensions(--extension)", "PDLProgram(pdl, dispatcher)"], "cols": 1}],
+  [{"id": "disp", "title": "ParseDispatcher", "sub": "resolution order", "tiles": [
+     "PDLRead, read_from_wordloom", "PDLRepeat, PDLText", "content_model, model, APSModel", "PDF_* blocks",
+     "+ SelfCritiqueModel (appended)"], "cols": 1},
+   {"id": "parse", "title": "Parsing", "sub": "PDLProgram and PDLText", "tiles": [
+     "handle(item) for each text item", "first dispatch_check that claims it", "validate_block_keys"], "cols": 1}],
+  [{"id": "tree", "title": "Built program", "sub": "PDLProgram.text", "tiles": [
+     "PDLText: system message", "PDLText: user question", "SelfCritiqueModel"], "cols": 1, "tone": "accent"}]
+ ],
+ "links": [
+  {"from": "plugin", "to": "cli", "label": "--extension"},
+  {"from": "pdl", "to": "cli", "label": "pdl_file"},
+  {"from": "cli", "to": "disp", "label": "register"},
+  {"from": "cli", "to": "parse", "label": "build"},
+  {"from": "parse", "to": "disp", "start": "top", "end": "bottom", "label": "which class?"},
+  {"from": "parse", "to": "tree", "label": "blocks"}
+ ],
+ "legend": false}

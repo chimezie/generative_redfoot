@@ -13,6 +13,14 @@ Shows how to add your own block type to the PDL language without changing Genera
   parameters: {max_tokens: 300}
 ```
 
+Two diagrams in the main README follow this example end to end
+([How an extension runs](../../README.md#how-an-extension-runs)): how `plugin.py` is registered and `critique.pdl`
+parsed, and how the block executes.
+
+<img src="../../docs/extension_registration.svg" alt="How plugin.py is registered and critique.pdl is parsed into a program with a SelfCritiqueModel block."/>
+
+<img src="../../docs/extension_execution.svg" alt="How the critique_model block executes: evaluate inputs, build the critique request, answer, critique and revise, contribute the final answer."/>
+
 ## The critique prompt lives in WordLoom
 
 `prompts/critique.loom.toml` holds the critique request as the item `critique_request`, with a `{criteria}` marker.
