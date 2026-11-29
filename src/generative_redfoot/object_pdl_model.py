@@ -70,13 +70,21 @@ def merge_adjacent_messages(context: dict):
 
 def validate_block_keys(item: Mapping, klass, extra_keys=()):
     '''
-    Reject keys a block class does not declare. Classes that do not declare KEYS (extensions written outside this
-    repository) are left unchecked, so adding a block should not silently break existing programs.
+    Reject keys a block class does not declare. A class is checked when any class in its MRO declares KEYS or
+    TRIGGER_KEYS; classes that declare neither (extensions written outside this repository) are left unchecked, so
+    adding a block should not silently break existing programs.
     '''
-    declared = klass.__dict__.get('KEYS')
-    if declared is None:
+    declared = [
+        base.__dict__[name]
+        for base in klass.__mro__
+        for name in ('KEYS', 'TRIGGER_KEYS')
+        if name in base.__dict__
+    ]
+    if not declared:
         return
-    allowed = COMMON_KEYS | set(declared) | set(extra_keys)
+    allowed = COMMON_KEYS | set(extra_keys)
+    for keys in declared:
+        allowed |= set(keys)
     unknown = [key for key in item if key not in allowed]
     if not unknown:
         return
@@ -213,6 +221,15 @@ class PDLStructuredBlock:
     default_role = 'user'
     inherits_role = True  # a model block keeps its own default role instead of inheriting its container's
 
+    @classmethod
+    def dispatch_check(cls, item: Mapping, program: PDLObject):
+        '''Claim a mapping when one of this class's TRIGGER_KEYS is present, after checking its keys first'''
+        trigger_keys = getattr(cls, 'TRIGGER_KEYS', None)
+        if not trigger_keys or not any(key in item for key in trigger_keys):
+            return None
+        validate_block_keys(item, cls)
+        return cls(item, program)
+
     def _get_common_attributes(self, item: Mapping):
         self.contribute = item.get('contribute', self.default_contribution)
         self.explicit_role = 'role' in item  # an inherited role must not override an explicit one
@@ -330,6 +347,7 @@ class PDLText(TextCollator, PDLStructuredBlock):
     '''
 
     KEYS = frozenset({'text'})
+    TRIGGER_KEYS = frozenset({'text'})
 
     def __init__(self, content: Any, program: PDLObject):
         super().__init__(content['text'], program)
@@ -389,14 +407,10 @@ class PDLText(TextCollator, PDLStructuredBlock):
         if 'context' in self.contribute:
             self.add_message(context, text, merge=True)
 
-    @staticmethod
-    def dispatch_check(item: Mapping, program: PDLObject):
-        if 'text' in item:
-            return PDLText(item, program)
-
 
 class PDLRead(PDLObject, PDLStructuredBlock):
     KEYS = frozenset({'read', 'message', 'multiline'})
+    TRIGGER_KEYS = frozenset({'read'})
 
     def __init__(self, pdl_block: Mapping, program: PDLObject):
         self.program = program
@@ -461,11 +475,6 @@ class PDLRead(PDLObject, PDLStructuredBlock):
         except FileNotFoundError:
             raise FileNotFoundError(f'File not found: {path}') from None
 
-    @staticmethod
-    def dispatch_check(item: Mapping, program: PDLObject):
-        if 'read' in item:
-            return PDLRead(item, program)
-
 
 class PDLRepeat(PDLObject, PDLStructuredBlock):
     '''
@@ -478,6 +487,7 @@ class PDLRepeat(PDLObject, PDLStructuredBlock):
     '''
 
     KEYS = frozenset({'repeat', 'until', 'while', 'for', 'maxIterations', 'index'})
+    TRIGGER_KEYS = frozenset({'repeat'})
 
     def __init__(self, content: Mapping, program):
         self.program = program
@@ -582,11 +592,6 @@ class PDLRepeat(PDLObject, PDLStructuredBlock):
             context[self.var_def] = joined
         return joined
 
-    @staticmethod
-    def dispatch_check(item: Mapping, program: PDLObject):
-        if 'repeat' in item:
-            return PDLRepeat(item, program)
-
 
 class PDLModel(PDLObject, PDLStructuredBlock):
     '''
@@ -609,7 +614,14 @@ class PDLModel(PDLObject, PDLStructuredBlock):
     default_role = 'assistant'
     inherits_role = False  # a model block is the assistant unless it says otherwise
     MODEL_KEY = 'model'
+    TRIGGER_KEYS = frozenset({MODEL_KEY})
     KEYS = frozenset({'model', 'input', 'parameters', 'alpha_one', 'draft_model', 'cot_prefix'})
+
+    def __init_subclass__(cls, **kwargs):
+        '''A subclass that renames MODEL_KEY triggers on that key without repeating TRIGGER_KEYS'''
+        super().__init_subclass__(**kwargs)
+        if 'MODEL_KEY' in cls.__dict__ and 'TRIGGER_KEYS' not in cls.__dict__:
+            cls.TRIGGER_KEYS = frozenset({cls.MODEL_KEY})
 
     def __init__(self, content: Mapping, program):
         self.program = program
@@ -644,11 +656,6 @@ class PDLModel(PDLObject, PDLStructuredBlock):
         self._handle_execution_contribution(response, context)
         return response
 
-    @staticmethod
-    def dispatch_check(item: Mapping, program: PDLObject) -> PDLObject | None:
-        if 'model' in item:
-            return PDLModel(item, program)
-
 
 PDF_READ_MODES = ['PDF_raw_read_ocr', 'PDF_raw_read_txt', 'PDF_filename_ocr', 'PDF_filename_txt']
 
@@ -673,6 +680,7 @@ class PDFRead(PDLObject, PDLStructuredBlock):
     '''
 
     KEYS = frozenset(PDF_READ_MODES)
+    TRIGGER_KEYS = frozenset(PDF_READ_MODES)
 
     def __init__(self, pdl_block: Mapping, program: PDLObject):
         self.program = program
@@ -722,11 +730,6 @@ class PDFRead(PDLObject, PDLStructuredBlock):
         if content is self.read_from:  # an ordinary value written in the PDL file, so expressions apply
             content = evaluate(content, context)
         return content
-
-    @staticmethod
-    def dispatch_check(item: Mapping, program: PDLObject):
-        if any(read_type in item for read_type in PDF_READ_MODES):
-            return PDFRead(item, program)
 
 
 class ParseDispatcher:

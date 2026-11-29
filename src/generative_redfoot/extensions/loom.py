@@ -19,6 +19,7 @@ class WorldLoomRead(PDLObject, PDLStructuredBlock):
     '''
 
     KEYS = frozenset({'read_from_wordloom', 'items'})
+    TRIGGER_KEYS = frozenset({'read_from_wordloom'})
 
     def __init__(self, pdl_block: Mapping, program: PDLObject):
         self.program = program
@@ -52,11 +53,6 @@ class WorldLoomRead(PDLObject, PDLStructuredBlock):
         if missing:
             raise KeyError(f'Wordloom item {key!r} needs context variable(s) {missing}')
         return loom_entry.render(**{m: context[m] for m in loom_entry.markers})
-
-    @staticmethod
-    def dispatch_check(item: Mapping, program: PDLObject):
-        if 'read_from_wordloom' in item:
-            return WorldLoomRead(item, program)
 
 
 WordLoomRead = WorldLoomRead  # correctly-spelled alias; the original name is kept for existing importers

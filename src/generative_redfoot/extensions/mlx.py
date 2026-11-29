@@ -108,11 +108,6 @@ class CachePrep(PDLModel):
                 'size-capped cache); drop one of them'
             )
 
-    @staticmethod
-    def dispatch_check(item: Mapping, program: PDLProgram):
-        if 'content_model' in item:
-            return CachePrep(item, program)
-
     def execute(self, context: dict, verbose: bool = False):
         self._execute_defs(context, verbose)
         backend = self.program.backend
@@ -300,6 +295,7 @@ class MLXModelEvaluation(MLXModelEvaluationBase):
     '''
 
     KEYS = PDLModel.KEYS
+    TRIGGER_KEYS = frozenset({'model'})
 
     def execute(self, context: dict, verbose: bool = False):
         self._execute_defs(context, verbose)
@@ -400,11 +396,6 @@ class MLXModelEvaluation(MLXModelEvaluationBase):
             logger.warning(f'Unable to discern thinking tokens from {len(response):,} characters')
         return response
 
-    @staticmethod
-    def dispatch_check(item: Mapping, program: PDLProgram):
-        if 'model' in item:
-            return MLXModelEvaluation(item, program)
-
 
 class MLXAPSModel(MLXModelEvaluationBase):
     '''Extracts propositions from the last message with Google's gemma-7b-aps-it (`APSModel:` block)'''
@@ -432,8 +423,3 @@ class MLXAPSModel(MLXModelEvaluationBase):
                 print('Clearing context ...')
             context['_'] = []
         return response
-
-    @staticmethod
-    def dispatch_check(item: Mapping, program: PDLProgram):
-        if 'APSModel' in item:
-            return MLXAPSModel(item, program)
