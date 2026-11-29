@@ -7,7 +7,13 @@ dist/
 .pytest_cache/
 .ruff_cache/
 *.safetensors
-xfer.zip
+*.zip
 notes.txt
-src/generative_redfoot/cli.orig.py
 /prompt-declaration-language/
+/coding-agent-control/
+/.claude/
+/CLAUDE.md
+/agent-control.toml
+*.owl
+*.pdf
+!/tests/Test.pdf
