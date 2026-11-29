@@ -39,16 +39,15 @@ from generative_redfoot.object_pdl_model import (
 
 def make_dispatcher() -> ParseDispatcher:
     dispatcher = ParseDispatcher()
-    dispatcher.DISPATCH_RESOLUTION_ORDER = [
-        PDLRead,
-        WorldLoomRead,
-        PDLRepeat,
-        PDLText,
-        CachePrep,
-        MLXModelEvaluation,
-        MLXAPSModel,
-        PDFRead,
-    ]
+    dispatcher.DISPATCH_RESOLUTION_ORDER = []  # build the order below, so register can report conflicts
+    dispatcher.register(PDLRead)
+    dispatcher.register(WorldLoomRead)
+    dispatcher.register(PDLRepeat)
+    dispatcher.register(PDLText)
+    dispatcher.register(CachePrep)
+    dispatcher.register(MLXModelEvaluation)
+    dispatcher.register(MLXAPSModel)
+    dispatcher.register(PDFRead)
     return dispatcher
 
 

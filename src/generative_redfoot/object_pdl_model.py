@@ -747,6 +747,56 @@ class ParseDispatcher:
 
     DISPATCH_RESOLUTION_ORDER = [PDLRead, PDLRepeat, PDLText, PDLModel]
 
+    def __init__(self):
+        # An instance list, so registering on one dispatcher (or assigning the attribute) does not change the class
+        self.DISPATCH_RESOLUTION_ORDER = list(self.DISPATCH_RESOLUTION_ORDER)
+
+    def register(self, klass, *, before=None, override=False):
+        '''
+        Add a block class to this dispatcher's resolution order and return it, so calls can be chained.
+
+        A class is identified by its TRIGGER_KEYS: a new class that claims any key another registered class claims
+        is a conflict unless `override=True`, which replaces the conflicting class(es) at the first one's position.
+        Otherwise `before` inserts the class before a registered class and the default appends it.
+        '''
+        name = getattr(klass, '__name__', repr(klass))
+        if not callable(getattr(klass, 'dispatch_check', None)):
+            raise ValueError(f'{name} has no callable dispatch_check and cannot be registered')
+        if klass in self.DISPATCH_RESOLUTION_ORDER:
+            raise ValueError(f'{name} is already registered')
+        trigger_keys = getattr(klass, 'TRIGGER_KEYS', None) or frozenset()
+        conflicts = []
+        for index, registered in enumerate(self.DISPATCH_RESOLUTION_ORDER):
+            shared = trigger_keys & (getattr(registered, 'TRIGGER_KEYS', None) or frozenset())
+            if shared:
+                conflicts.append((index, registered, shared))
+        if conflicts:
+            if not override:
+                _, first, shared = conflicts[0]
+                keys = ', '.join(sorted(shared))
+                raise ValueError(
+                    f'{name} conflicts with {first.__name__} on TRIGGER_KEYS {keys}; '
+                    'register with override=True to replace it'
+                )
+            # Replace every conflicting class, keeping the position of the first one
+            first_index = conflicts[0][0]
+            replaced = {registered for _, registered, _ in conflicts}
+            self.DISPATCH_RESOLUTION_ORDER = [
+                registered for registered in self.DISPATCH_RESOLUTION_ORDER if registered not in replaced
+            ]
+            self.DISPATCH_RESOLUTION_ORDER.insert(first_index, klass)
+            return klass
+        if before is not None:
+            try:
+                index = self.DISPATCH_RESOLUTION_ORDER.index(before)
+            except ValueError:
+                before_name = getattr(before, '__name__', repr(before))
+                raise ValueError(f'cannot insert {name} before {before_name}: it is not registered') from None
+            self.DISPATCH_RESOLUTION_ORDER.insert(index, klass)
+        else:
+            self.DISPATCH_RESOLUTION_ORDER.append(klass)
+        return klass
+
     def handle(self, item: Mapping, program: PDLObject) -> PDLObject:
         '''
         Handle PDL item resolution implementing the Extension-Based Architecture design pattern.
