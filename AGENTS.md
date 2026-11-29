@@ -8,6 +8,7 @@ mlx-lm, loads prompts from WordLoom TOML files, and can serve a PDL program as a
 ## Layout
 
 - `src/generative_redfoot/object_pdl_model.py`: PDL block classes, `ParseDispatcher`, `PDLProgram`
+- `src/generative_redfoot/extension_api.py`: the supported surface for extension authors, and `run_pdl`
 - `src/generative_redfoot/expressions.py`: `${ ... }` expression evaluation and legacy `{ $name }` resolution
 - `src/generative_redfoot/prompts.py`: shared WordLoom loader (the only place loom files are opened)
 - `src/generative_redfoot/generation.py`: `MLXBackend` (the only module importing `mlx`/`mlx_lm`), `InMemoryBackend`
@@ -78,8 +79,26 @@ Additional context for coding tools & agents
 - Type hints are OK in moderation, but avoid absolutely littering the code with them.
   - No excess imports & symbols, e.g. Use type | None rather than Optional[type]
 - use iterator patterns as much as practical. Also functional programming approaches, including partials (currying) and decorators
-- Testing: keep the default run fast, cheap, and deterministic (unit only). Tests that hit unowned code or live services (DB, HTTP, browser) are integration tests — mark them `@pytest.mark.integration`, register the marker, and exclude them by default via `addopts = '-m "not integration"'` in `pyproject.toml`. Don't mock third-party internals; own the boundary and ship a real in-memory implementation alongside the production one. Let callers inject the `httpx.AsyncClient` so tests can use `MockTransport`. See the `testing` skill for the full pattern.
-- Prompts sent to LLMs (Claude, OpenAI, OpenRouter, etc.) are content, not code. Keep them in [WordLoom](https://github.com/OoriData/WordLoom/) `.loom.toml` files under `prompts/`, loaded through a shared `prompts.py` module. Use WordLoom's [file-inclusion](https://github.com/OoriData/WordLoom/blob/main/implementation.md#extension-file-inclusion) (`file:` / `glob:` / `dir:`) to compose prompts from external assets rather than pasting them into TOML. No inline `system = 'You are...'` strings in Python source. See the `python-prompting` skill for the full pattern.
+- Testing: keep the default run fast, cheap, and deterministic (unit only). Tests that hit unowned code or live services (DB, HTTP, browser) are integration tests — mark them `@pytest.mark.integration`, register the marker, and exclude them by default via `addopts = '-m "not integration"'` in `pyproject.toml`. Don't mock third-party internals; own the boundary and ship a real in-memory implementation alongside the production one. Let callers inject the `httpx.AsyncClient` so tests can use `MockTransport`. The `testing` skill, when present, has the full pattern.
+- Prompts sent to LLMs (Claude, OpenAI, OpenRouter, etc.) are content, not code. Keep them in [WordLoom](https://github.com/OoriData/WordLoom/) `.loom.toml` files under `prompts/`, loaded through a shared `prompts.py` module. Use WordLoom's [file-inclusion](https://github.com/OoriData/WordLoom/blob/main/implementation.md#extension-file-inclusion) (`file:` / `glob:` / `dir:`) to compose prompts from external assets rather than pasting them into TOML. No inline `system = 'You are...'` strings in Python source. The `python-prompting` skill, when present, has the full pattern.
 
 Note: `ruff format` rewrites `'''` docstrings to `"""`, contrary to the convention above, so use `ruff check` (with
 `--fix`) rather than `ruff format` on whole files.
+
+## Agent instructions
+
+Skills, snippets and per-tool instruction files are not part of this repository; add them locally with
+`oori-seed-repo` if you want them.  This file is the shared, tracked instruction set.
+
+- Source of truth is the code and git history, not assistant memory.
+- Load only the skills and snippets needed for the task at hand.
+- Prefer small, deterministic changes; validate with the fast unit-test run before reporting done. Tests hitting
+  unowned code or live services (DB, HTTP, browser) are integration tests: mark them and keep them out of the default
+  run.
+- Ask before making destructive or hard-to-reverse changes.
+- Add a `CHANGELOG.md` entry under the appropriate `[Unreleased]` subsection (per
+  [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/): Added/Changed/Deprecated/Removed/Fixed/Security) for
+  any user-visible change. If unsure which version stanza an entry belongs in, ask.
+- Prompts follow the WordLoom conventions above (declarative prompt/code separation, the shared `prompts.py` loader,
+  file inclusion); the `python-prompting` skill, when present, has the details.
+- When adding command-line or coding examples, double-check the interfaces or APIs are valid and being used properly.
