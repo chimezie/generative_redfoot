@@ -21,6 +21,7 @@ libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt 
   - [Prompt Management via Wordloom](#prompt-management-via-wordloom)
   - [Chain of Thought (CoT) prefix](#chain-of-thought-cot-prefix)
   - [Abstractive proposition segmentation (APS)](#abstractive-proposition-segmentation-aps)
+- [Writing an extension](#writing-an-extension)
 - [Examples](#examples)
 - [Environment variables](#environment-variables)
 - [Development and testing](#development-and-testing)
@@ -100,6 +101,7 @@ Options:
                                   from their repository (default: off)
   --verbose / --no-verbose
   -v, --variables <TEXT TEXT>...  Key/value pair injected into the PDL context
+  --extension MODULE              Load block classes from a Python module or .py file (repeatable)
   --help                          Show this message and exit.
 
 generative_redfoot document.pdl
@@ -214,8 +216,9 @@ Behavioral differences worth knowing:
   reference, string items of one `text` block join the previous same-role message, and neighbouring same-role text
   messages are merged when a list-form `text` block finishes (the prefix-cache flow relies on that shape).
 - `def` binds the result of any block, including `text` and `repeat`, and `defs` values are evaluated in order.
-- Unknown keys in a block are rejected when the program is built, naming the closest valid spelling.  A block class
-  that declares no keys (an extension written outside this repository) is unchecked.
+- Unknown keys in a block are rejected before the block is built, naming the closest valid spelling.  A subclass of a
+  checked block is checked against its inherited keys; only a class with no `KEYS` or `TRIGGER_KEYS` anywhere in its
+  MRO is unchecked.
 - Extensions that are not PDL: `read_from_wordloom`, `PDF_*`, `APSModel`, `content_model`, `cot_prefix`, `draft_model`,
   `alpha_one`, the top-level `cache` and `server` sections.
 
@@ -369,10 +372,12 @@ The `request_body_marker` is used to bind incoming request content to a context 
 - Requests are processed **one at a time**: MLX generation runs in a single worker thread and further requests wait.
 - Models are loaded once and reused across requests; the prefix cache file is re-read per request.
 
+With [`examples/pdf_service/service.pdl`](examples/pdf_service/), run from that directory:
+
 ```commandline
-generative_redfoot autocode_service.pdl
-curl -X POST -H 'Content-Type: application/pdf' --data-binary @tests/Test.pdf http://localhost:8666/metacoder
-curl -X POST -F document_text=@tests/Test.pdf http://localhost:8666/metacoder
+generative_redfoot service.pdl
+curl -X POST -H 'Content-Type: application/pdf' --data-binary @../../tests/Test.pdf http://127.0.0.1:8667/brief
+curl -X POST -F 'document_text=@../../tests/Test.pdf;type=application/pdf' http://127.0.0.1:8667/brief
 ```
 
 ### Variables and Protocol Binding
@@ -642,10 +647,64 @@ text:
   - APSModel: google/gemma-7b-aps-it
 ```
 
+## Writing an extension
+
+A new block is a class that says which key it claims, which extra keys it accepts, and what it does.  `PDLBlock` runs
+the block-level `defs`, calls `run`, and contributes the result, so a simple block is short:
+
+```python
+from generative_redfoot.extension_api import PDLBlock
+
+
+class Shout(PDLBlock):
+    TRIGGER_KEYS = frozenset({'shout'})
+
+    def __init__(self, item, program):
+        super().__init__(item, program)
+        self.text = item['shout']
+
+    def run(self, context, verbose=False):
+        return str(self.text).upper()
+```
+
+`TRIGGER_KEYS` identifies the mapping (`MODEL_KEY` does the same for model subclasses); `KEYS` lists extra keys the
+block accepts, and they are validated before the block is built.  The common keys (`description`, `def`, `defs`,
+`role`, `contribute`) are always allowed.  A subclass of a checked block inherits its keys.
+
+Save the class in a Python file and list it in `BLOCKS`, or define `register(dispatcher)`:
+
+```python
+BLOCKS = [Shout]
+```
+
+Then load it with `--extension`:
+
+```bash
+generative_redfoot --extension shout.py program.pdl
+```
+
+A `.py` value is resolved from the current directory, and the file can import modules beside it; any other value is an
+importable module name, looked up on `sys.path` (which does not include the current directory), so use the `.py` form
+for a file you are standing next to.  `--extension`
+is repeatable and is applied before the program is built.  Nothing is discovered automatically.
+
+`run_pdl` runs a PDL program against the in-memory backend, which makes extension tests fast and MLX-free:
+
+```python
+from generative_redfoot.extension_api import run_pdl
+
+run = run_pdl('text:\n  - shout: hi\n', blocks=[Shout])
+assert run.result == 'HI'  # the backend and final context are on `run` too
+```
+
+See [`examples/custom_block/`](examples/custom_block/) for a model subclass that critiques its own answer.
+
 ## Examples
 
 [`examples/pdf_service/`](examples/pdf_service/) is a complete, runnable service: POST a PDF and get back a briefing.
 It uses WordLoom prompts (with file inclusion), a quantized prefix cache built at startup, and OCR.
+
+[`examples/custom_block/`](examples/custom_block/) adds a new block type (`critique_model`, a model block that critiques and revises its own answer) as an `--extension` plugin, with no driver script.
 
 Below is an example showing a PDL file constructing message contexts for prompts to chained LLM calls from fragments
 in a [Wordloom](https://github.com/OoriData/WordLoom) 
@@ -679,11 +738,17 @@ pytest                # fast, deterministic unit tests; no Apple hardware needed
 pytest -m integration # real mlx-lm (Apple Silicon only) and OCR tests (need Tesseract; they skip without it)
 ```
 
+Releases are published by CI, never from a local build: push a tag `vX.Y.Z` that matches `__version__` in
+`src/generative_redfoot/__init__.py`, and `.github/workflows/publish.yml` runs the lint and unit tests, checks the
+version, builds, and uploads to PyPI with trusted publishing (no API token).  The source distribution includes only
+`src/`, `tests/`, `examples/` and the top-level docs.
+
 See [AGENTS.md](AGENTS.md) for conventions.  Layout:
 
 | Path | Contents |
 |---|---|
 | `src/generative_redfoot/object_pdl_model.py` | PDL blocks, `ParseDispatcher`, `PDLProgram` |
+| `src/generative_redfoot/extension_api.py` | supported extension-author surface (`PDLBlock`, `run_pdl`, `PDLRun`) |
 | `src/generative_redfoot/expressions.py` | `${ ... }` expression evaluation and legacy `{ $name }` resolution |
 | `src/generative_redfoot/extensions/loom.py` | `read_from_wordloom` |
 | `src/generative_redfoot/extensions/mlx.py` | `content_model`, `model`, `APSModel` |
@@ -724,8 +789,9 @@ See [AGENTS.md](AGENTS.md) for conventions.  Layout:
 - String items in a `text` block now honour that block's `contribute` setting.
 - `def` now binds the result of any block (not only leaf blocks), `defs` is evaluated, and every block returns its
   result.  A list-form `text` prints its strings as plain text.
-- Unknown block keys are now rejected when the program is built, with a suggestion for the closest valid spelling;
-  extensions that declare no keys are unchecked.
+- Unknown block keys are now rejected before the block is built, with a suggestion for the closest valid spelling.
+  A subclass of a checked block is checked against its inherited keys; only classes that declare neither `KEYS` nor
+  `TRIGGER_KEYS` are unchecked.
 
 ## Roadmap
 

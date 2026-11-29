@@ -16,7 +16,9 @@ on Apple Silicon (unit, integration, OCR, CLI and service runs). **Breaking chan
 - `--trust-remote-code` option (default off), passed through to mlx-lm
 - `enable_thinking` model parameter, passed to the chat template
 - Unit tests (loader, loom block, caching / generation logic, PDF extraction, service) and integration tests (mlx, OCR)
-- `AGENTS.md`, `.gitignore`; README sections for installation, sampling parameters, block reference, PDL
+- `AGENTS.md`: the one tracked instruction file for coding agents (layout, conventions, testing and prompt rules);
+  skills and per-tool files such as `CLAUDE.md` are added locally with `oori-seed-repo` and are git-ignored
+- `.gitignore`; README sections for installation, sampling parameters, block reference, PDL
   compatibility, cache modes, request handling, Tesseract setup, environment variables, development, upgrading and
   roadmap; `design_patterns.md` section on owned boundaries / testability
 - PDL `${ ... }` expressions (`expressions.py`): a string that is exactly one expression returns its typed value,
@@ -34,13 +36,29 @@ on Apple Silicon (unit, integration, OCR, CLI and service runs). **Breaking chan
   resolve from the PDL file's directory
 - Role inheritance: nested blocks take their container's role unless they set one; model blocks stay `assistant`, and
   a model's `input` starts from `user`
-- Unknown block keys are rejected when the program is built, suggesting the closest valid spelling; extension classes
-  that declare no keys are unchecked
+- Unknown block keys are rejected before the block is built, suggesting the closest valid spelling; a subclass of a
+  checked block is checked against its inherited keys, and only classes declaring neither `KEYS` nor `TRIGGER_KEYS`
+  are unchecked
+- `PDLBlock`: a base class for new blocks that handles block-level `defs`, contribution and role propagation, so a
+  simple block only implements `run` (and `children` when it has nested blocks)
+- `TRIGGER_KEYS` and a default `dispatch_check`: a block class claims mappings by key, and the default validates keys
+  before construction, including keys inherited from base classes
+- `ParseDispatcher.register`: register extension classes with conflict detection on `TRIGGER_KEYS`, optionally
+  inserting `before` another class or using `override=True`
+- `--extension` option: load block classes from an importable Python module or a `.py` file through a
+  `register(dispatcher)` hook or a `BLOCKS` iterable (repeatable, applied in order before the program is built); a `.py`
+  plugin can import modules beside it
+- `extension_api.py`: the supported extension-author surface (`PDLBlock`, `ParseDispatcher`, `run_pdl`, `PDLRun`,
+  `InMemoryBackend` and the built-in block bases) that does not import mlx
 - `examples/pdf_service/`: a public PDF briefing service exercising the server, WordLoom prompts with file
   inclusion, a quantized prefix cache, and OCR
+- `examples/custom_block/`: adds a `critique_model` block as an `--extension` plugin, with no driver script
 
 ### Changed
 - **Breaking:** requires Python 3.12+, mlx-lm >= 0.32, WordLoom >= 0.10.1; build backend is hatchling
+- Releases are published by a separate `publish.yml` workflow on `v*` tags, with PyPI trusted publishing instead of
+  an API token; it runs the lint and unit tests and checks that the tag matches the package version first.  The
+  source distribution is limited to `src/`, `tests/`, `examples/` and the top-level docs
 - **Breaking:** prefix caching follows the mlx-lm convention (`continue_final_message`; only the suffix after the
   cached prefix is sent). Prefix cache files from earlier versions must be regenerated
 - **Breaking:** `read_from_wordloom` bare filenames resolve under `prompts/` (use `./name.toml` for the old
