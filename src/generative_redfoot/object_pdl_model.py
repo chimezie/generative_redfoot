@@ -299,6 +299,39 @@ class PDLStructuredBlock:
         return f'outputs to {output_destination} as {self.role}{var_suffix}'
 
 
+class PDLBlock(PDLObject, PDLStructuredBlock):
+    '''
+    Base class for new blocks: implement `run` for the block's work and `children` for nested blocks.
+
+    `execute` runs the block-level `defs` first, then `run`, then contributes the result. A subclass that needs
+    different execution can still override `execute` entirely.
+    '''
+
+    def __init__(self, item: Mapping, program):
+        self.program = program
+        self._get_common_attributes(item)
+
+    def run(self, context: dict, verbose: bool = False):
+        '''Do the block's work and return its result; subclasses must implement this or override execute'''
+        raise NotImplementedError(f'{type(self).__name__} must implement run() or execute()')
+
+    def execute(self, context: dict, verbose: bool = False):
+        self._execute_defs(context, verbose)
+        result = self.run(context, verbose)
+        self._handle_execution_contribution(result, context)
+        return result
+
+    def children(self):
+        '''Nested blocks whose roles should follow this block's role; subclasses may return their children'''
+        return []
+
+    def resolve_roles(self, inherited_role: str = 'user'):
+        super().resolve_roles(inherited_role)
+        for child in self.children():
+            if isinstance(child, PDLStructuredBlock):
+                child.resolve_roles(self.role)
+
+
 class PDLText(TextCollator, PDLStructuredBlock):
     '''
     PDL blcck for creating data
