@@ -102,3 +102,52 @@ def test_custom_block_example_reads_the_critique_request_from_wordloom(monkeypat
     with pytest.raises(KeyError, match='nope'):
         custom_block_program(backend, plugin, pdl).execute()
     assert backend.calls == []  # the bad prompt is caught before any generation
+
+
+README = Path(__file__).parent.parent / 'README.md'
+
+
+def readme_chain_example():
+    '''The YAML program and WordLoom file that follow the annotated complex_pdl.png image in the README'''
+    import re  # noqa: PLC0415
+
+    text = README.read_text()
+    after_image = text[text.index('complex_pdl.png') :]
+    pdl = re.search(r'```yaml\n(.*?)```', after_image, re.DOTALL).group(1)
+    loom = re.search(r'```toml\n(.*?)```', after_image, re.DOTALL).group(1)
+    return pdl, loom
+
+
+class FakeNltk:
+    '''Stands in for nltk (the gemma_aps extra): one sentence per text'''
+
+    class tokenize:  # noqa: N801 (mirrors nltk.tokenize)
+        @staticmethod
+        def sent_tokenize(text):
+            return [text]
+
+
+def test_readme_chain_example_runs_as_described(tmp_path, monkeypatch):
+    pdl, loom = readme_chain_example()
+    (tmp_path / 'prompts').mkdir()
+    (tmp_path / 'prompts' / 'chain.loom.toml').write_text(loom)  # a bare loom name resolves under ./prompts/
+    (tmp_path / 'notes.txt').write_text('The document.')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(prompts.ROOT_ENV, raising=False)
+    monkeypatch.setattr('generative_redfoot.extensions.mlx._ensure_nltk_data', lambda: FakeNltk)
+    backend = InMemoryBackend(['ANSWER', 'PROPOSITIONS', 'SUMMARY'])
+    ctx = {'context_file': 'notes.txt'}
+
+    program = make_program(
+        yaml.safe_load(pdl), make_dispatcher(), backend, GenerationDefaults(), {}, ctx, base_dir=tmp_path
+    )
+    result = program.execute()
+
+    first, aps, last = (bytes(call['tokens']).decode() for call in backend.calls)
+    assert '<|system|>You are a careful assistant' in first
+    assert 'The document.' in first and 'List the main points' in first
+    assert aps.startswith('<|user|><s> ANSWER </s>')  # role: user hands the first answer to the APS model
+    assert 'You are a careful assistant' in last and 'The document.' in last
+    assert 'Summarize the document above' in last
+    assert 'ANSWER' not in last and 'PROPOSITIONS' not in last  # the APS block consumed the context
+    assert result.endswith('SUMMARY')

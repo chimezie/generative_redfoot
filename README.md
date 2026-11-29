@@ -717,6 +717,58 @@ etc.:
 
 <img src="complex_pdl.png" alt="Annotated PDL program chaining LLM calls with Wordloom prompts, CoT prefix, caching and an APS model."/>
 
+The same program as text, in current syntax (the image also shows a [`cot_prefix`](#chain-of-thought-cot-prefix)
+line, left out here).  Run it with `generative_redfoot -v context_file notes.txt program.pdl`:
+
+```yaml
+description: Chain model calls through an APS model, with prompts from a WordLoom file
+cache: "*"
+text:
+  - model: mlx-community/Llama-3.2-3B-Instruct-4bit
+    parameters: {temperature: 0.6, min_p: 0.03, max_tokens: 400}
+    input:                      # builds this call's prompt; it is not part of the program's result
+      text:
+        - role: system
+          read_from_wordloom: chain.loom.toml
+          items: preferred_system
+          contribute: [context]
+        - read: ${ context_file }
+        - |
+          List the main points of the document above.
+      contribute: [context]
+    role: user                  # the answer becomes the user message the APS model reads
+    contribute: [context]
+  - APSModel: google/gemma-7b-aps-it
+    parameters: {max_tokens: 800, eos_token: "<end_of_turn>"}
+    contribute: [result]        # print the propositions, then discard the context
+  - text:
+      - role: system
+        read_from_wordloom: chain.loom.toml
+        items: preferred_system
+        contribute: [context]
+      - read: ${ context_file }
+      - read_from_wordloom: chain.loom.toml
+        items: preferred_summary
+        contribute: [context]
+  - model: mlx-community/Llama-3.2-3B-Instruct-4bit
+```
+
+`chain.loom.toml` is a bare file name, so it is read from `./prompts/chain.loom.toml`:
+
+```toml
+lang = "en"
+
+[preferred_system]
+_ = "You are a careful assistant that answers only from the document you are given."
+
+[preferred_summary]
+_ = "Summarize the document above in one paragraph."
+```
+
+`read: ${ context_file }` reads the file named by the `-v context_file` variable, relative to the PDL file's
+directory.  The older `read: { $context_file }` spelling shown in the image still works.  The `APSModel` step needs
+the `gemma_aps` extra (`uv pip install '.[gemma_aps]'`).
+
 ## Environment variables
 
 | Variable | Purpose |

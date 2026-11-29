@@ -53,6 +53,8 @@ on Apple Silicon (unit, integration, OCR, CLI and service runs). **Breaking chan
 - `examples/pdf_service/`: a public PDF briefing service exercising the server, WordLoom prompts with file
   inclusion, a quantized prefix cache, and OCR
 - `examples/custom_block/`: adds a `critique_model` block as an `--extension` plugin, with no driver script
+- README: the annotated chained-calls image now has a text version in current syntax (`${ context_file }`,
+  `prompts/` loom lookup), run by the test suite
 
 ### Changed
 - **Breaking:** requires Python 3.12+, mlx-lm >= 0.32, WordLoom >= 0.10.1; build backend is hatchling
