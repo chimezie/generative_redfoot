@@ -1,0 +1,7 @@
+lang = "en"
+
+[critique_request]
+_ = """Critique your previous answer.  Look specifically at: {criteria}
+
+List any mistakes, omissions or unsupported claims.  Then give a corrected, final answer."""
+_m = ["criteria"]
