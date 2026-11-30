@@ -21,6 +21,11 @@ _m = ["document_text"]
 [with_file]
 _ = "Notes: {notes}"
 notes = "file:prompts/notes.md"
+
+[marked_file]
+_ = "Notes: {notes}"
+_m = ["notes"]
+notes = "file:prompts/notes.md"
 '''
 
 
@@ -87,3 +92,15 @@ def test_items_tolerate_extra_whitespace(program_for):
     p = program_for('plain   with_file\n')
     p.execute()
     assert p.evaluation_environment['_'][0]['content'] == 'Literal {braces} stay\nNotes: NOTE TEXT'
+
+
+def test_marker_that_is_also_an_inclusion_renders_the_file(program_for):
+    p = program_for('marked_file')
+    p.execute()
+    assert p.evaluation_environment['_'][0]['content'] == 'Notes: NOTE TEXT'
+
+
+def test_context_overrides_an_inclusion_of_the_same_name(program_for):
+    p = program_for('marked_file', {'notes': 'FROM CONTEXT'})
+    p.execute()
+    assert p.evaluation_environment['_'][0]['content'] == 'Notes: FROM CONTEXT'

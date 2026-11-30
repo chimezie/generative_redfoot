@@ -49,10 +49,11 @@ class WorldLoomRead(PDLObject, PDLStructuredBlock):
         '''
         if not (loom_entry.markers or loom_entry.file_bindings):
             return str(loom_entry)
-        missing = [m for m in loom_entry.markers if m not in context]
+        # A marker that is also a file inclusion is filled from the file; a context value of that name overrides it
+        missing = [m for m in loom_entry.markers if m not in context and m not in loom_entry.file_bindings]
         if missing:
             raise KeyError(f'Wordloom item {key!r} needs context variable(s) {missing}')
-        return loom_entry.render(**{m: context[m] for m in loom_entry.markers})
+        return loom_entry.render(**{m: context[m] for m in loom_entry.markers if m in context})
 
 
 WordLoomRead = WorldLoomRead  # correctly-spelled alias; the original name is kept for existing importers

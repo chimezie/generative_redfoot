@@ -128,6 +128,8 @@ on Apple Silicon (unit, integration, OCR, CLI and service runs). **Breaking chan
   raises a clear `ValueError` instead of a bare `KeyError`
 - The WordLoom cache signature prunes hidden directories, `__pycache__` and `node_modules`, stops after 500 files
   with one process-wide warning, and skips files that vanish mid-walk
+- A WordLoom marker that is also a `file:` inclusion is filled from the file instead of raising a missing-variable
+  error; a context variable of the same name still overrides it
 - Prefix caches store the render date as `date_string` in their metadata, so a cache built before midnight still
   matches a Llama 3.x-style template that embeds today's date
 
@@ -142,6 +144,7 @@ on Apple Silicon (unit, integration, OCR, CLI and service runs). **Breaking chan
 - `PDF_filename_*` relative paths resolve from the current directory, while `read` paths resolve from the PDL
   file's directory
 - Named prefix caches are re-read from disk on every request
+- Caching applies only to the built-in MLX model blocks; custom blocks get none
 
 ## [0.2] - 20251119
 

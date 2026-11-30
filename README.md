@@ -177,7 +177,8 @@ Every block can also carry `role` (`system`, `user`, `assistant`), `contribute` 
 container's role; model blocks default to `assistant` and the top level starts at `user`.  Each block's contribution
 is its own message, so a model sees the blocks before it as separate turns; string items of one `text` block join the
 previous message when it has the same role, and when a list-form `text` block finishes, neighbouring same-role text
-messages are merged.
+messages are merged.  A model block whose `contribute` omits `context` empties the message list, so with `def` each
+stage can start a fresh conversation while carrying its answer forward in a variable.
 
 | Block | Purpose |
 |---|---|
@@ -244,6 +245,9 @@ Which cache a model block uses depends on the program's top-level `cache` settin
 | `cache: <file>` | an **external** cache file (made by `mlx_lm.cache_prompt`, say) is loaded for each evaluation and treated as a prefix; the program's rendered prompt is sent in full |
 | `model: <name>` matching a `content_model` `name` | a **named prefix cache** made by the program itself (below); the cached prefix is reused and only the text after it is sent |
 | none | no caching |
+
+Caching applies only to the built-in `model` and `APSModel` blocks, which run on MLX.  A custom block (for example one
+calling a remote server) gets none of it, and `cache:` has no effect on it.
 
 ### Basic Caching
 
@@ -367,7 +371,8 @@ The `request_body_marker` is used to bind incoming request content to a context 
   `PDF_raw_read_*`).  The marker's own field is the request body and wins for that name.  A form field never
   overrides a `-v` operator variable or the message list (`_`): such fields are ignored, and their names are logged
   at WARNING (never their values).
-- If `content_type` is set, other content types get **415**.  Errors while running the program give **500** with the
+- If `content_type` is set, other content types get **415**; this applies to raw bodies only, since form posts
+  (`multipart/form-data`, URL-encoded) are accepted whatever `content_type` says.  Errors while running the program give **500** with the
   message.  The response is the final assistant message as `text/plain`.
 - `-v` variables from the command line are the operator's variables, available to every request's program, and are
   never overridden by form fields.
@@ -617,7 +622,9 @@ Items whose text has `_m = ["marker", ..]` are templates: each marker is filled 
 same name (for example the service's `request_body_marker`).  Items without markers are used verbatim, so literal
 braces are safe.  [File inclusion](https://github.com/OoriData/WordLoom/blob/main/implementation.md#extension-file-inclusion)
 is enabled: a metadata value such as `schema = "file:prompts/schema.json"` makes `{schema}` available to the item's
-text, with paths relative to the project root for bare-filename looms (or to the loom's directory otherwise).
+text, with paths relative to the project root for bare-filename looms (or to the loom's directory otherwise).  A marker
+that is also an inclusion (`_m = ["schema"]` together with `schema = "file:..."`) is filled from the file, unless the
+context has a variable of that name, which wins.
 
 The `items` parameter on the block is a space-separated list of language item names in the word loom.  Their values are 
 joined together with `\n` and returned as a value for use (as an example from above) to construct the message for 
