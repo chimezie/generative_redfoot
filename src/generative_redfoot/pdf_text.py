@@ -17,6 +17,11 @@ from collections import OrderedDict
 
 logger = logging.getLogger(__name__)
 
+
+class MissingDependencyError(ImportError):
+    '''An optional package is not installed; the message says how to install it (the CLI hides the traceback)'''
+
+
 MAX_CACHED_DOCUMENTS = 32  # extracted texts kept in memory (least recently used are dropped)
 MAX_CACHED_TEXT_BYTES = 1024 * 1024  # larger extractions are returned but not cached
 
@@ -81,7 +86,9 @@ def extract_pdf_text(file_bytes: bytes, ocr: bool, cache: TextCache | None = Non
     try:
         import pymupdf  # noqa: PLC0415
     except ImportError:
-        raise ImportError('PDF reading requires the pymupdf package to be installed') from None
+        raise MissingDependencyError(
+            "PDF reading requires the pymupdf package; install it with: pip install 'generative_redfoot[pdf]'"
+        ) from None
 
     out = io.StringIO()
     tail = ''  # last character written so far

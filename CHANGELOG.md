@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A `PDF_*` block without PyMuPDF installed makes the CLI exit with `<pdl file>: PDF reading requires the pymupdf
+  package; install it with: pip install 'generative_redfoot[pdf]'` instead of an `ImportError` traceback
+  (`MissingDependencyError`, an `ImportError` subclass; `--verbose` still shows the traceback)
+
 ## [0.3.0] - 20261130
 
 Brings the project current with mlx-lm and WordLoom after a year, makes it testable off Apple hardware, and aligns

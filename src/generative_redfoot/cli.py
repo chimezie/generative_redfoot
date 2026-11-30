@@ -37,6 +37,7 @@ from generative_redfoot.object_pdl_model import (
     PDLText,
     validate_block_keys,
 )
+from generative_redfoot.pdf_text import MissingDependencyError
 
 
 def make_dispatcher() -> ParseDispatcher:
@@ -356,7 +357,8 @@ def main(
     if not server_config:
         try:
             program.execute(verbose=verbose)
-        except (ValueError, KeyError, FileNotFoundError) as e:  # author mistakes are reported without a traceback
+        # author mistakes and missing optional packages are reported without a traceback
+        except (ValueError, KeyError, FileNotFoundError, MissingDependencyError) as e:
             if verbose:
                 raise
             message = e.args[0] if isinstance(e, KeyError) and e.args else e  # KeyError's repr is not helpful here
