@@ -1,9 +1,12 @@
 # Changelog
 
-## [0.3.0] - 20261116
+## [0.3.0] - 20261130
 
 Brings the project current with mlx-lm and WordLoom after a year, makes it testable off Apple hardware, and aligns
-its core blocks with PDL (`${ ... }` expressions, `defs`, `read`, `repeat`, roles, key validation). Verified
+its core blocks with PDL (`${ ... }` expressions, `defs`, `read`, `repeat`, roles, key validation). 
+Adds an extension API for new block types
+
+Verified
 on Apple Silicon (unit, integration, OCR, CLI and service runs). **Breaking changes** are marked; see README
 "Upgrading from 0.2".
 
