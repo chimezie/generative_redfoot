@@ -1,0 +1,142 @@
+{
+ "title": "Extending PDL, part 2: executing critique_model",
+ "subtitle": "SelfCritiqueModel.execute(context); model loading, caches and sampling are inherited from the model block",
+ "columns": [
+  [
+   {
+    "id": "ctx",
+    "title": "Context so far",
+    "sub": "context['_'], from the text items",
+    "tiles": [
+     "system: You are a careful assistant",
+     "user: How many primes between 10 and 30?"
+    ],
+    "cols": 1
+   }
+  ],
+  [
+   {
+    "id": "s1",
+    "title": "Evaluate inputs",
+    "step": 1,
+    "tiles": [
+     "defs: criteria into the context",
+     "parameters: max_tokens 300, temperature 0",
+     "revisions: 1"
+    ],
+    "cols": 1
+   },
+   {
+    "id": "s2",
+    "title": "Build critique request",
+    "step": 2,
+    "tiles": [
+     "prompts.load(critique.loom.toml)",
+     "fill {criteria} from the context"
+    ],
+    "cols": 1
+   }
+  ],
+  [
+   {
+    "id": "s3",
+    "title": "Answer",
+    "step": 3,
+    "tiles": [
+     "generate(messages)"
+    ],
+    "cols": 1
+   },
+   {
+    "id": "s4",
+    "title": "Critique and revise",
+    "step": 4,
+    "tiles": [
+     "append answer as assistant",
+     "append critique request as user",
+     "generate again",
+     "repeat revisions times"
+    ],
+    "cols": 1
+   }
+  ],
+  [
+   {
+    "id": "s5",
+    "title": "Contribute",
+    "step": 5,
+    "tiles": [
+     "final answer only",
+     "printed as result",
+     "added to the context"
+    ],
+    "cols": 1,
+    "tone": "accent"
+   }
+  ],
+  [
+   {
+    "id": "gen",
+    "title": "Generation backend",
+    "sub": "inherited from MLXModelEvaluation",
+    "tiles": [
+     "MLXBackend (InMemoryBackend in tests)",
+     "model and KV cache loading"
+    ],
+    "cols": 1,
+    "tone": "neutral"
+   },
+   {
+    "id": "loom",
+    "title": "critique.loom.toml",
+    "sub": "prompts/",
+    "tiles": [
+     "critique_request",
+     "{criteria} marker"
+    ],
+    "cols": 1
+   }
+  ]
+ ],
+ "links": [
+  {
+   "from": "ctx",
+   "to": "s1"
+  },
+  {
+   "from": "s1",
+   "to": "s2",
+   "start": "bottom",
+   "end": "top"
+  },
+  {
+   "from": "s2",
+   "to": "s3"
+  },
+  {
+   "from": "s3",
+   "to": "s4",
+   "start": "bottom",
+   "end": "top"
+  },
+  {
+   "from": "s4",
+   "to": "s5"
+  },
+  {
+   "from": "loom",
+   "to": "s2",
+   "lane": "bottom",
+   "dash": "dotted",
+   "label": "read"
+  },
+  {
+   "from": "s3",
+   "to": "gen",
+   "lane": "top",
+   "dash": "dashed",
+   "label": "steps 3 and 4 generate"
+  }
+ ],
+ "legend": false
+}

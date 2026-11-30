@@ -1,0 +1,51 @@
+name: Publish
+
+on:
+  push:
+    tags:
+      - 'v*'                      # v0.3.0, v1.2.3, ...
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest         # mlx-lm installs on macOS only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Set up Python 3.12
+        run: uv venv --python 3.12
+      - name: Install
+        run: uv pip install '.[dev]'
+      - name: Lint with ruff
+        run: uv run --no-project ruff check .
+      - name: Unit tests
+        run: uv run --no-project pytest
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/generative-redfoot
+    permissions:
+      id-token: write             # PyPI trusted publishing; no API token
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install build
+      - name: Build package
+        run: python -m build
+      - name: Check the tag matches the package version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          ls "dist/generative_redfoot-${version}-py3-none-any.whl" "dist/generative_redfoot-${version}.tar.gz"
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

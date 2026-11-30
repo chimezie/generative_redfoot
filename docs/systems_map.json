@@ -1,0 +1,135 @@
+{
+ "title": "Generative Redfoot systems map",
+ "subtitle": "How a PDL program becomes local LLM output",
+ "columns": [
+  [
+   {
+    "id": "inputs",
+    "title": "Inputs",
+    "tiles": [
+     "PDL program (YAML)",
+     "WordLoom TOML prompts",
+     "PDF files",
+     "HTTP request body"
+    ]
+   }
+  ],
+  [
+   {
+    "id": "cli",
+    "title": "CLI",
+    "sub": "cli.py",
+    "tiles": [
+     "Options and variables",
+     "Extension loader",
+     "Cache bootstrap"
+    ]
+   },
+   {
+    "id": "svc",
+    "title": "FastAPI service",
+    "sub": "build_app",
+    "tiles": [
+     "POST route per server section"
+    ]
+   }
+  ],
+  [
+   {
+    "id": "core",
+    "title": "PDL interpreter",
+    "sub": "object_pdl_model.py",
+    "tiles": [
+     "PDLProgram",
+     "ParseDispatcher",
+     "Read, Repeat, Text blocks",
+     "Model and PDFRead blocks",
+     "Expressions"
+    ]
+   }
+  ],
+  [
+   {
+    "id": "ext",
+    "title": "Extensions",
+    "sub": "extension_api.py",
+    "tiles": [
+     "Third-party blocks",
+     "read_from_wordloom",
+     "content_model",
+     "model and APSModel"
+    ]
+   }
+  ],
+  [
+   {
+    "id": "pdf",
+    "title": "PDF text",
+    "sub": "pdf_text.py",
+    "tiles": [
+     "PyMuPDF extraction",
+     "Tesseract OCR",
+     "Text cache"
+    ]
+   },
+   {
+    "id": "prompts",
+    "title": "Prompt loader",
+    "sub": "prompts.py",
+    "tiles": [
+     "Loom file resolution",
+     "Load cache"
+    ]
+   },
+   {
+    "id": "gen",
+    "title": "Generation",
+    "sub": "generation.py",
+    "tiles": [
+     "MLXBackend",
+     "InMemoryBackend (tests)"
+    ]
+   }
+  ]
+ ],
+ "links": [
+  {
+   "from": "inputs",
+   "to": "cli"
+  },
+  {
+   "from": "inputs",
+   "to": "svc"
+  },
+  {
+   "from": "cli",
+   "to": "core",
+   "label": "runs"
+  },
+  {
+   "from": "svc",
+   "to": "core"
+  },
+  {
+   "from": "core",
+   "to": "ext",
+   "label": "dispatch"
+  },
+  {
+   "from": "ext",
+   "to": "prompts"
+  },
+  {
+   "from": "ext",
+   "to": "gen",
+   "label": "generate"
+  },
+  {
+   "from": "core",
+   "to": "pdf",
+   "lane": "top",
+   "label": "PDF read"
+  }
+ ],
+ "legend": false
+}
