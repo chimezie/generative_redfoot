@@ -118,17 +118,17 @@ def make_program(
     return program
 
 
-def prepare_caches(program: PDLProgram, ctx: dict, verbose: bool) -> dict:
+CACHE_SHAPE_ERROR = 'cache must be a list with one mapping whose `text` list ends with a `content_model` block'
+
+
+def check_cache_shape(cache) -> Mapping:
     '''
-    If the program's `cache` section defines a `content_model`, run it to create the prefix cache file and
-    return the {cache name: cache file} lookup for model blocks to reference.
+    Check the layout of a `cache` section that builds a prefix cache, without building anything, and return its
+    mapping.  Raises ValueError for a wrong layout or an unknown key.
     '''
-    if not program.cache or isinstance(program.cache, str):
-        return {}
-    shape_error = 'cache must be a list with one mapping whose `text` list ends with a `content_model` block'
-    if not isinstance(program.cache, list) or not program.cache or not isinstance(program.cache[0], Mapping):
-        raise ValueError(shape_error)
-    cache_config = program.cache[0]
+    if not isinstance(cache, list) or not cache or not isinstance(cache[0], Mapping):
+        raise ValueError(CACHE_SHAPE_ERROR)
+    cache_config = cache[0]
     text_items = cache_config.get('text')
     if (
         not isinstance(text_items, list)
@@ -136,15 +136,26 @@ def prepare_caches(program: PDLProgram, ctx: dict, verbose: bool) -> dict:
         or not isinstance(text_items[-1], Mapping)
         or 'content_model' not in text_items[-1]
     ):
-        raise ValueError(shape_error)
+        raise ValueError(CACHE_SHAPE_ERROR)
     # Validate the content_model's keys before CachePrep reads its name/file, so a typo gets the useful suggestion
     validate_block_keys(text_items[-1], CachePrep)
     validate_block_keys(cache_config, PDLText)  # this text tree is built outside the dispatcher
+    return cache_config
+
+
+def prepare_caches(program: PDLProgram, ctx: dict, verbose: bool) -> dict:
+    '''
+    If the program's `cache` section defines a `content_model`, run it to create the prefix cache file and
+    return the {cache name: cache file} lookup for model blocks to reference.
+    '''
+    if not program.cache or isinstance(program.cache, str):
+        return {}
+    cache_config = check_cache_shape(program.cache)
     cache_text = PDLText(cache_config, program)  # instantiates CachePrep via the dispatcher
     cache_text.resolve_roles()  # this text tree is built outside the program, so resolve its roles here too
     cache_prep = cache_text[-1]  # the content_model block is the last item of the cache text
     if not isinstance(cache_prep, CachePrep):
-        raise ValueError(shape_error)
+        raise ValueError(CACHE_SHAPE_ERROR)
     prefix_marker = cache_prep.prefix_marker
     # Tautological substitution, so the marker survives wordloom rendering and the prompt can be cut there
     ctx.update({prefix_marker: f'{{{prefix_marker}}}'} if prefix_marker else {})
