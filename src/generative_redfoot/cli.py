@@ -23,7 +23,7 @@ from uuid import uuid4
 import click
 import uvicorn
 import yaml
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
 from generative_redfoot.extensions.loom import WorldLoomRead
@@ -39,7 +39,7 @@ from generative_redfoot.object_pdl_model import (
     validate_block_keys,
 )
 from generative_redfoot.pdf_text import MissingDependencyError
-from generative_redfoot.service_utils import ClientInputError, problem_response
+from generative_redfoot.service_utils import ClientInputError, install_problem_handlers, problem, problem_response
 
 
 def make_dispatcher() -> ParseDispatcher:
@@ -198,13 +198,15 @@ def build_app(
     # One fixed worker thread: MLX streams are thread-local, so all model work for every request stays on it
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='redfoot-generation')
     app = FastAPI()
+    install_problem_handlers(app)  # framework errors (bad form, unknown path) are problem+json too
 
     @app.post(server_config['path'])
     async def process_request(request: Request) -> Response:
         '''
         Run the PDL program with the request body bound to `request_body_marker` (and, for form posts, each form
         field bound to its name) and return the final assistant message as plain text.
-        Raises 415 for an unexpected content type and 500 for errors executing the program.
+        Errors are problem+json: 400 for bad request data, 415 for an unexpected content type and 500 for any
+        failure running the program.
         '''
         start_time = time.time()
         request_id = uuid4()  # unique identifier for log correlation
@@ -236,9 +238,7 @@ def build_app(
             body_content = form_data.get(request_body_marker, '')
         else:
             if expected_content_type is not None and expected_content_type.lower() not in content_type.lower():
-                raise HTTPException(
-                    status_code=415, detail=f'Unsupported Media Type. Expected {expected_content_type}.'
-                )
+                return problem(415, incident=request_id, detail=f'Expected {expected_content_type}')
             body_content = await request.body()
             try:
                 body_content = body_content.decode('utf-8')
@@ -280,10 +280,10 @@ def build_app(
 
             messages = request_program.evaluation_environment.get('_') or []
             if not messages or messages[-1]['role'] != 'assistant':
-                raise HTTPException(status_code=500, detail='PDL program did not end with an assistant message')
+                raise RuntimeError('PDL program did not end with an assistant message')
             return Response(str(messages[-1]['content']), media_type='text/plain')
         except ClientInputError as e:
-            return problem_response(logger, request_id, e, status=400, title='Bad Request')
+            return problem_response(logger, request_id, e, status=400)
         except Exception as e:  # noqa: BLE001
             return problem_response(logger, request_id, e)
     return app

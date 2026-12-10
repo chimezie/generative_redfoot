@@ -106,3 +106,34 @@ text:
 
     response = asyncio.run(go())
     assert response.status_code == 500  # the reason stays server-side (test_security_issue5.py, H3)
+
+
+def test_wrong_content_type_is_a_problem_response_naming_the_expected_type(tmp_path):
+    '''A 415 is problem+json; its detail names the operator-configured content type and nothing from the request'''
+    client, _ = make_client(tmp_path)
+
+    async def go():
+        async with client:
+            return await client.post('/gen', content=b'{}', headers={'content-type': 'application/json'})
+
+    response = asyncio.run(go())
+    assert response.headers['content-type'].startswith('application/problem+json')
+    body = response.json()
+    assert body['title'] == 'Unsupported Media Type' and body['detail'] == 'Expected text/plain'
+    assert 'application/json' not in response.text
+
+
+def test_framework_errors_are_problem_responses(tmp_path):
+    '''An unknown path (404) and a wrong method (405, with its Allow header) are problem+json without detail'''
+    client, _ = make_client(tmp_path)
+
+    async def go():
+        async with client:
+            return await client.post('/elsewhere', content=b'x'), await client.get('/gen')
+
+    missing, wrong_method = asyncio.run(go())
+    assert (missing.status_code, wrong_method.status_code) == (404, 405)
+    assert wrong_method.headers['allow'] == 'POST'
+    for response in (missing, wrong_method):
+        assert response.headers['content-type'].startswith('application/problem+json')
+        assert set(response.json()) == {'type', 'title', 'status'}
