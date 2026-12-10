@@ -9,6 +9,9 @@ to ever match.
 - A string that is exactly one `${ ... }` evaluates to the typed value of the expression (int, list, bytes, ...).
 - Any other string with `${ ... }` is rendered to text; trailing newlines are kept.
 - Lists and dicts are evaluated recursively; every other type passes through untouched.
+
+Expressions run in Jinja's immutable sandbox: they may read context values (which can hold request data and model
+output) but not reach Python internals or change lists and dicts in place.
 '''
 
 import json
@@ -16,7 +19,7 @@ import re
 from collections.abc import Mapping
 
 from jinja2 import StrictUndefined, Undefined, UndefinedError
-from jinja2.sandbox import SandboxedEnvironment
+from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 EXPR_START = '${'
 EXPR_END = '}'
@@ -24,7 +27,7 @@ LEGACY_REFERENCE_PATTERN = re.compile(r'^\$(?P<variable>[^\s]+)\s*$')
 
 # Only `${` and `}` delimit expressions. Block and comment delimiters are given absurd spellings so that `{%` and
 # `{#` in ordinary prompt text are treated as plain text instead of being parsed as Jinja constructs.
-_ENV = SandboxedEnvironment(
+_ENV = ImmutableSandboxedEnvironment(  # read-only: no `.append`, `.update`, ... on context values
     variable_start_string=EXPR_START,
     variable_end_string=EXPR_END,
     block_start_string='{%%%%%PDL%%%%%%%%%%',
