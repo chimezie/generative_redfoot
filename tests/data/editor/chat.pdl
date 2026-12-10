@@ -1,0 +1,13 @@
+# One question, one answer.  Run with: generative_redfoot -v question "How many primes are below 30?" chat.pdl
+description: one question, one answer
+text:
+  - role: system
+    text: You are a careful assistant.  Be concise.
+    contribute: [context]    # context only: the system message is not echoed to the terminal
+  - role: user
+    text: ${ question }      # a -v variable; a string that is exactly one expression keeps its value
+    contribute: [context]
+  - model: mlx-community/Llama-3.2-3B-Instruct-4bit
+    parameters:              # these win over the command-line sampling options
+      max_tokens: 300
+      temperature: 0.2

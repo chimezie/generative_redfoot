@@ -6,6 +6,7 @@ A block is a class with:
 - `MODEL_KEY` (or `TRIGGER_KEYS`): the key(s) that identify its mapping (here `critique_model`);
 - `KEYS`: the extra keys the block accepts, on top of the inherited model keys and the common keys;
 - `execute(context, verbose)` (or `run(...)` with `PDLBlock`): does the work and contributes the result.
+- `EDITOR` (optional): plain data telling `redfoot-editor` how to draw the block.  The interpreter ignores it.
 
 `BLOCKS = [SelfCritiqueModel]` tells `--extension` which classes to register.
 '''
@@ -34,6 +35,17 @@ class SelfCritiqueModel(MLXModelEvaluation):
 
     MODEL_KEY = 'critique_model'  # the key that names the model, instead of `model`
     KEYS = frozenset({'revisions', 'critique_prompts', 'critique_item'})  # extra keys; the rest are inherited
+    EDITOR = {  # how redfoot-editor draws the block; keys are listed in the order they appear on it
+        'title': 'self-critique model',
+        'colour': 290,
+        'tooltip': 'Answers, then critiques and revises its own answer',
+        'keys': {
+            'critique_model': {'label': 'model'},
+            'revisions': {'kind': 'value', 'prominent': True},  # a number or a ${ ... } expression
+            'critique_prompts': {'kind': 'line', 'label': 'prompts file', 'prominent': True},
+            'critique_item': {'kind': 'line', 'label': 'prompt item'},
+        },
+    }
 
     def __init__(self, content, program):
         super().__init__(content, program)

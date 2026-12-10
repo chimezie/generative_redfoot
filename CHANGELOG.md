@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+- `redfoot-editor`: a local, block-based (Blockly 13.5.0, vendored) editor to view, create and change PDL programs in
+  the browser, with a live YAML view and the interpreter's parse-time checks.  It runs no models.  YAML comments and
+  quoting style are lost when a changed program is saved.  `parameters` and `for` are edited as name / value rows,
+  empty optional fields are hidden until asked for, and blocks with problems show a warning
+- `generative_redfoot.editor`: the framework-free core behind it (block definitions, YAML <-> workspace conversion,
+  validation, contained file access), a FastAPI app (`editor.app.build_editor_app`), and an empty `[editor]` extra
+- `scripts/vendor_blockly.sh` to upgrade the vendored Blockly build
+- Extension block classes may declare how `redfoot-editor` draws them with a plain-data `EDITOR` attribute (title,
+  colour, tooltip, and per key a kind, label, prominence, requirement and choices); without one, a block is derived
+  from its nearest built-in ancestor and its declared keys.  A malformed `EDITOR` stops the editor at startup
+
+### Changed
+- `cli.check_cache_shape`: the `cache` section's layout check, split out of `prepare_caches` so it can be used without
+  building a cache
+
 ### Fixed
 - A `PDF_*` block without PyMuPDF installed makes the CLI exit with `<pdl file>: PDF reading requires the pymupdf
   package; install it with: pip install 'generative_redfoot[pdf]'` instead of an `ImportError` traceback

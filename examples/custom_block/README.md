@@ -38,6 +38,7 @@ item or marker variable is reported before any generation.
 | `KEYS` | The extra keys the block accepts, on top of the inherited model keys and the common keys.  Declare them on your class: a misspelled key such as `revison:` then fails before the block is built.  A subclass of a checked block is checked against its inherited keys. |
 | `BLOCKS` / `register` | `BLOCKS = [SelfCritiqueModel]` lists the classes the extension adds; a `register(dispatcher)` function is the alternative.  `--extension` applies either. |
 | `--extension` | `generative_redfoot --extension plugin.py critique.pdl` loads the file and registers its blocks before the program is built. |
+| `EDITOR` (optional) | Plain data telling `redfoot-editor` how to draw the block: title, colour, and a label and kind per key.  The interpreter ignores it.  See [Showing an extension in the editor](../../README.md#showing-an-extension-in-the-editor). |
 
 The block subclasses the built-in `model` block, so model loading, caches and sampling parameters are inherited; it
 only changes which key names the model (`MODEL_KEY`) and what `execute` does.  It needs no hand-written
@@ -51,6 +52,12 @@ Apple Silicon, `generative_redfoot` installed:
 cd examples/custom_block
 generative_redfoot --extension plugin.py critique.pdl
 generative_redfoot --extension plugin.py --verbose critique.pdl
+```
+
+To see and edit it as blocks (any OS, no model is run):
+
+```bash
+redfoot-editor --root . --extension plugin.py
 ```
 
 ## How `--extension` works

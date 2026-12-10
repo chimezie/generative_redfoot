@@ -1,0 +1,23 @@
+# Older spellings the editor must keep: the `{ $name }` reference and the deprecated `kv-bits`
+server:
+  host: 127.0.0.1
+  port: 8666
+  request_body_marker: document_text
+  path: /legacy
+cache:
+  - text:
+    - role: user
+      text: "Summarize: {document_text}"
+      contribute: [context]
+    - content_model: example/model
+      name: legacy_cache
+      prefix_marker: document_text
+      file: legacy_cache.safetensors
+      kv-bits: 4
+description: legacy spellings
+text:
+  - role: user
+    PDF_raw_read_ocr: { $document_text }
+    contribute: [ context ]
+  - model: legacy_cache
+    parameters: {max_tokens: 100}

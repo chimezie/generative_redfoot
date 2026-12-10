@@ -22,11 +22,13 @@ libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt 
   - [Chain of Thought (CoT) prefix](#chain-of-thought-cot-prefix)
   - [Abstractive proposition segmentation (APS)](#abstractive-proposition-segmentation-aps)
 - [Writing an extension](#writing-an-extension)
+  - [Showing an extension in the editor](#showing-an-extension-in-the-editor)
   - [How an extension runs](#how-an-extension-runs)
 - [Examples](#examples)
 - [Environment variables](#environment-variables)
 - [Development and testing](#development-and-testing)
 - [Upgrading from 0.2](#upgrading-from-02)
+- [PDL editor](#pdl-editor)
 - [Roadmap](#roadmap)
 
 For a detailed explanation of design patterns enabled by Generative Redfoot, see the [Design Patterns](design_patterns.md) documentation.
@@ -712,6 +714,53 @@ assert run.result == 'HI'  # the backend and final context are on `run` too
 
 See [`examples/custom_block/`](examples/custom_block/) for a model subclass that critiques its own answer.
 
+### Showing an extension in the editor
+
+[`redfoot-editor`](#pdl-editor) draws an extension's block from the class itself, with no editor code: a subclass of
+a built-in block (such as a `MLXModelEvaluation` with its own `MODEL_KEY`) gets that block's fields, and every other
+key the class accepts gets a one-line value field.  To choose the title, colour, labels and field kinds, add a
+plain-data `EDITOR` attribute.  The interpreter ignores it, and the plugin imports nothing from the editor:
+
+```python
+class SelfCritiqueModel(MLXModelEvaluation):
+    MODEL_KEY = 'critique_model'
+    KEYS = frozenset({'revisions', 'critique_prompts', 'critique_item'})
+    EDITOR = {
+        'title': 'self-critique model',
+        'colour': 290,
+        'keys': {  # listed keys come first on the block, in this order
+            'critique_model': {'label': 'model'},
+            'revisions': {'kind': 'value', 'prominent': True},
+            'critique_prompts': {'kind': 'line', 'label': 'prompts file', 'prominent': True},
+            'critique_item': {'kind': 'line', 'label': 'prompt item'},
+        },
+    }
+```
+
+| Entry | Meaning (default) |
+|---|---|
+| `title`, `colour`, `tooltip` | block label (the trigger key), Blockly hue 0–360, hover text |
+| `keys.<name>.kind` | how the key is drawn (`value`), see below |
+| `keys.<name>.label` | text beside the field (the key name) |
+| `keys.<name>.prominent` | show the field even while it is empty (false) |
+| `keys.<name>.required` | always write the key, even when its field is empty (true for the trigger key) |
+| `keys.<name>.choices` | allowed values, for `choice` |
+
+| Kind | Drawn as |
+|---|---|
+| `line` / `text` | single-line / multiline string field |
+| `reference` | a string, or a legacy `{ $name }` reference |
+| `value` | one line of YAML: a number, `${ ... }`, a short list or mapping |
+| `boolean` / `choice` | dropdown |
+| `mapping` | name / value rows with **+** and **−** buttons |
+| `blocks` / `block` | a stack of child blocks / one child block |
+
+A subclass's `EDITOR` refines its parent's.  The common keys (`description`, `role`, `def`, `defs`, `contribute`) are
+drawn by the editor and cannot be declared.  A class with several trigger keys gets a dropdown to choose between them,
+as the `PDF_*` block does.  A mistake in `EDITOR` (an unknown entry or kind, a key the class does not accept, `choice`
+without `choices`) stops `redfoot-editor` at startup with a message naming the class and entry.  A class that claims
+mappings with its own `dispatch_check` and declares no `TRIGGER_KEYS` cannot be drawn: its blocks show as placeholders.
+
 ### How an extension runs
 
 The two diagrams below follow that example, `generative_redfoot --extension plugin.py critique.pdl`, from start to
@@ -883,6 +932,42 @@ the code it shows changes (the CLI, `ParseDispatcher`, `extension_api.py` or `ex
 - Unknown block keys are now rejected before the block is built, with a suggestion for the closest valid spelling.
   A subclass of a checked block is checked against its inherited keys; only classes that declare neither `KEYS` nor
   `TRIGGER_KEYS` are unchecked.
+
+## PDL editor
+
+`redfoot-editor` is a local web editor that shows a PDL program as blocks, using
+[Blockly](https://docs.blockly.com/) (version 13.5.0, included in the package; nothing is fetched at run time).
+
+```bash
+redfoot-editor --root examples
+```
+
+Then open <http://127.0.0.1:8710/>.  Pick a file and **Open** it, or start with **New**; drag blocks from the toolbox
+into the program block.  The panel at the side shows the YAML that would be saved and the problems the interpreter's
+parser finds in it (click one to select its block).  Blocks that are not attached to the program block are greyed out
+and not saved.
+
+| Option | Default | Notes |
+|---|---|---|
+| `--root` | `$GENERATIVE_REDFOOT_ROOT`, else the current directory | only `.pdl`, `.yaml` and `.yml` files under it can be opened or saved |
+| `--host` | `127.0.0.1` | there is **no login**: anyone who can reach the address can read and overwrite those files |
+| `--port` | 8710 | |
+| `--extension` | none | as for `generative_redfoot`; extension blocks are drawn from their class (see [Showing an extension in the editor](#showing-an-extension-in-the-editor)) |
+
+- The editor never runs a model, reads a prompt file or opens a PDF.
+- Saving a changed program rewrites the file: **YAML comments, blank lines and quoting style are lost** (you are asked
+  first when the file has comments).  Key order is kept, and saving an unchanged program leaves the file alone.
+- The diagram never shows YAML text; the side panel does.  A key a block has no field for (a typo, or a value its
+  field cannot hold, such as `role: tool`) appears in the block's **other keys** rows, where you can fix or remove it.
+  A number, list or plain mapping where a block may stand is a one-line **value** block.
+- A block of an extension that was not loaded is a **placeholder** naming its key ("not loaded: critique_model").  It
+  can be moved or deleted, and is saved back unchanged, but cannot be edited until the editor is started with that
+  `--extension`.  An unusual `cache` or `server` section is kept the same way.
+- Blocks show their main fields; the arrow button on a block's title shows the empty optional ones too.
+- `parameters`, `alpha_one` and `repeat`'s `for` have a **+** button that adds a name / value row.  Values are typed as one line of
+  YAML.  To give the whole value as an expression instead, remove the rows and type it into the field itself.
+- Blocks with problems carry a warning icon with the message.
+- Saving is refused if the file changed on disk after you opened it.
 
 ## Roadmap
 

@@ -40,13 +40,14 @@ path = 'src/generative_redfoot/__init__.py'
 
 [tool.hatch.build.targets.sdist]
 # Explicit list: hatchling otherwise packs every file git does not ignore, including local, untracked ones
-include = ['/src/', '/tests/', '/examples/', '/README.md', '/CHANGELOG.md', '/LICENSE', '/pyproject.toml']
+include = ['/src/', '/tests/', '/scripts/', '/examples/', '/README.md', '/CHANGELOG.md', '/LICENSE', '/pyproject.toml']
 
 [tool.hatch.build.targets.wheel]
 packages = ['src/generative_redfoot']
 
 [project.scripts]
 generative_redfoot = 'generative_redfoot.cli:main'
+redfoot-editor = 'generative_redfoot.editor.cli:main'
 
 [project.urls]
 Homepage = 'https://github.com/chimezie/generative_redfoot'
@@ -55,6 +56,7 @@ Changelog = 'https://github.com/chimezie/generative_redfoot/blob/main/CHANGELOG.
 
 [project.optional-dependencies]
 pdf = ['pymupdf']
+editor = []  # the editor needs only the core dependencies; Blockly is vendored in the package
 gemma_aps = ['nltk']
 dev = ['pytest', 'ruff', 'httpx', 'pymupdf']
 
