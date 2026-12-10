@@ -14,6 +14,43 @@ from generative_redfoot.object_pdl_model import PDLObject, PDLStructuredBlock
 from generative_redfoot.paths import contained_path
 
 
+def contained_loom_path(program, loom_file) -> tuple[Path, Path | None]:
+    '''
+    The contained, resolved loom file and the base directory for its file inclusions.
+
+    A bare filename is looked up in the prompts directory and its inclusions resolve from the project root (as
+    `prompts.load` does); any other path is resolved from the program's base_dir and its inclusions from the loom's
+    directory.  Either way the loom must be inside base_dir or the prompts directory (see paths.py).
+
+    Args:
+        program: the running program (its `base_dir` and `allow_any_path`)
+        loom_file: the loom path as written or evaluated
+    '''
+    base_dir = getattr(program, 'base_dir', None) or Path.cwd()
+    roots = [base_dir, prompts.prompts_dir()]
+    name = os.fspath(loom_file) if isinstance(loom_file, str | os.PathLike) else loom_file
+    bare = isinstance(name, str) and '/' not in name and os.sep not in name
+    requested = prompts.prompts_dir() / name if bare and name else name
+    allow_any = getattr(program, 'allow_any_path', False)
+    path = contained_path(requested, roots, allow_any=allow_any, what='loom file')
+    return path, prompts.project_root() if bare else None
+
+
+def load_item(program, loom_file, name: str):
+    '''
+    Load one language item from a loom file, applying the containment rules of `contained_loom_path`.
+
+    Extension blocks that read their own loom files should use this rather than `prompts.load`.
+
+    Args:
+        program: the running program
+        loom_file: the loom path as written or evaluated
+        name: the item to load
+    '''
+    path, inclusion_base = contained_loom_path(program, loom_file)
+    return prompts.load(path, name, base_dir=inclusion_base)
+
+
 class WorldLoomRead(PDLObject, PDLStructuredBlock):
     '''
     PDL block for reading sections for a prompt from a WordLoom (TOML) file
@@ -43,31 +80,13 @@ class WorldLoomRead(PDLObject, PDLStructuredBlock):
     def execute(self, context: dict, verbose: bool = False):
         self._execute_defs(context, verbose)
         names = self.language_items.split()
-        loom_path, inclusion_base = self._loom_path()
-        entries = [(name, prompts.load(loom_path, name, base_dir=inclusion_base)) for name in names]
+        entries = [(name, load_item(self.program, self.loom_file, name)) for name in names]
         if verbose:
             self._say(f'Expanding {names} from {self.loom_file}')
             self._say('Loom markers: ', ', '.join(str(entry.markers) for _, entry in entries))
         content = '\n'.join(WorldLoomRead.get_loom_entry(entry, context, name) for name, entry in entries)
         self._handle_execution_contribution(content, context)
         return content
-
-    def _loom_path(self) -> tuple[Path, Path | None]:
-        '''
-        The contained, resolved loom file and the base directory for its file inclusions.
-
-        A bare filename is looked up in the prompts directory and its inclusions resolve from the project root (as
-        `prompts.load` does); any other path is resolved from base_dir and its inclusions from the loom's directory.
-        '''
-        program = self.program
-        base_dir = getattr(program, 'base_dir', None) or Path.cwd()
-        roots = [base_dir, prompts.prompts_dir()]
-        name = os.fspath(self.loom_file) if isinstance(self.loom_file, str | os.PathLike) else self.loom_file
-        bare = isinstance(name, str) and '/' not in name and os.sep not in name
-        requested = prompts.prompts_dir() / name if bare and name else name
-        allow_any = getattr(program, 'allow_any_path', False)
-        path = contained_path(requested, roots, allow_any=allow_any, what='loom file')
-        return path, prompts.project_root() if bare else None
 
     @staticmethod
     def get_loom_entry(loom_entry, context: Mapping, key: str = '') -> str:

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 from click.testing import CliRunner
 
@@ -151,3 +152,26 @@ def test_readme_chain_example_runs_as_described(tmp_path, monkeypatch):
     assert 'Summarize the document above' in last
     assert 'ANSWER' not in last and 'PROPOSITIONS' not in last  # the APS block consumed the context
     assert result.endswith('SUMMARY')
+
+
+def test_custom_block_example_refuses_a_loom_outside_its_directory(tmp_path):
+    '''
+    The example's `critique_prompts` file follows the same containment rules as `read_from_wordloom`: a loom outside
+    the program's directory and the prompts directory is refused before any generation.
+
+    Args:
+        tmp_path: pytest fixture; holds `program/` (the base_dir) and an `outside.loom.toml` beside it.
+    '''
+    plugin = load_plugin()
+    (tmp_path / 'program').mkdir()
+    outside = tmp_path / 'outside.loom.toml'
+    outside.write_text('lang = "en"\n\n[critique_request]\n_ = "outside text"\n', encoding='utf-8')
+    pdl = (EXAMPLES / 'custom_block' / 'critique.pdl').read_text().replace(
+        'critique_prompts: critique.loom.toml', f'critique_prompts: {outside}'
+    )
+    program = custom_block_program(InMemoryBackend(['answer', 'revised']), plugin, pdl)
+    program.base_dir = tmp_path / 'program'
+
+    with pytest.raises(ValueError, match='outside the allowed directories'):
+        program.execute()
+    assert program.backend.calls == []

@@ -772,6 +772,8 @@ assert run.result == 'HI'  # the backend and final context are on `run` too
 A block that opens a file should resolve its path with `self._open_path(path, what)` (or
 `extension_api.contained_path(path, roots)`), which keeps it inside the program's directory and returns the resolved
 path to open; opening a file any other way bypasses containment.  `what` names the file in messages, e.g. `'cot file'`.
+To read a Wordloom item with the same path rules as `read_from_wordloom`, use
+`generative_redfoot.extensions.loom.load_item(self.program, loom_file, item)` rather than `prompts.load`.
 
 See [`examples/custom_block/`](examples/custom_block/) for a model subclass that critiques its own answer.
 

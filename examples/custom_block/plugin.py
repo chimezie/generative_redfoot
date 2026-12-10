@@ -11,9 +11,8 @@ A block is a class with:
 `BLOCKS = [SelfCritiqueModel]` tells `--extension` which classes to register.
 '''
 
-from generative_redfoot import prompts
 from generative_redfoot.expressions import evaluate
-from generative_redfoot.extensions.loom import WorldLoomRead
+from generative_redfoot.extensions.loom import WorldLoomRead, load_item
 from generative_redfoot.extensions.mlx import MLXModelEvaluation
 
 CRITIQUE_REQUEST = (
@@ -61,7 +60,9 @@ class SelfCritiqueModel(MLXModelEvaluation):
         if not self.critique_prompts:
             return CRITIQUE_REQUEST
         loom_file = evaluate(self.critique_prompts, context)
-        entry = prompts.load(loom_file, self.critique_item)  # a bare file name means ./prompts/<name>
+        # Same path rules as read_from_wordloom: a bare file name means prompts/<name>, and the file must be inside
+        # the program's directory or the prompts directory
+        entry = load_item(self.program, loom_file, self.critique_item)
         return WorldLoomRead.get_loom_entry(entry, context, self.critique_item)  # fills the markers from the context
 
     def execute(self, context: dict, verbose: bool = False):
