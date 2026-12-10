@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 20261210
+
+Security fixes for [issue 5](https://github.com/chimezie/generative_redfoot/issues/5) (file containment, no request
+data in logs or errors, resource limits for services) and `redfoot-editor`, a block-based editor for PDL programs.
+**Breaking changes** are marked; see README "Upgrading from 0.3".
+
 ### Added
 - `redfoot-editor`: a local, block-based (Blockly 13.5.0, vendored) editor to view, create and change PDL programs in
   the browser, with a live YAML view and the interpreter's parse-time checks.  It runs no models.  YAML comments and
@@ -40,6 +46,9 @@
   no request values (see Security)
 - **Breaking:** more than `max_concurrent_requests` requests in flight get 503 instead of waiting; generation still runs
   one request at a time
+- **Breaking:** file inclusion in a bare-filename loom is relative to, and confined to, the prompts directory instead
+  of the project root (`file:schema.json`, not `file:prompts/schema.json`)
+- The service runs uvicorn without an access log, which would record request query strings
 - `${ ... }` expressions can no longer change context lists or dicts in place (`append`, `update`, ...)
 - All logging goes through named loggers with lazy `%` arguments; ruff's `G` rules are on
 
