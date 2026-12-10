@@ -46,8 +46,8 @@ class WorldLoomRead(PDLObject, PDLStructuredBlock):
         loom_path, inclusion_base = self._loom_path()
         entries = [(name, prompts.load(loom_path, name, base_dir=inclusion_base)) for name in names]
         if verbose:
-            print(f'Expanding {names} from {self.loom_file}')
-            print('Loom markers: ', ', '.join(str(entry.markers) for _, entry in entries))
+            self._say(f'Expanding {names} from {self.loom_file}')
+            self._say('Loom markers: ', ', '.join(str(entry.markers) for _, entry in entries))
         content = '\n'.join(WorldLoomRead.get_loom_entry(entry, context, name) for name, entry in entries)
         self._handle_execution_contribution(content, context)
         return content

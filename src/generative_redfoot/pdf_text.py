@@ -81,7 +81,7 @@ def extract_pdf_text(file_bytes: bytes, ocr: bool, cache: TextCache | None = Non
     cache = _cache if cache is None else cache
     key = TextCache.key(file_bytes, ocr)
     if (cached := cache.get(key)) is not None:
-        logger.debug(f'PDF text cache hit for {key[0][:12]} (ocr={ocr})')
+        logger.debug('PDF text cache hit for %s (ocr=%s)', key[0][:12], ocr)
         return cached
     try:
         import pymupdf  # noqa: PLC0415
@@ -119,7 +119,7 @@ def extract_pdf_text(file_bytes: bytes, ocr: bool, cache: TextCache | None = Non
             ) from e
         raise
     text = out.getvalue()
-    logger.info(f'Extracted PDF text ({"OCR" if ocr else "text layer"}) in {time.perf_counter() - start:.3f}s')
+    logger.info('Extracted PDF text (%s) in %.3fs', 'OCR' if ocr else 'text layer', time.perf_counter() - start)
     if not cache.set(key, text):
-        logger.debug(f'Extracted text too large to cache for {key[0][:12]}')
+        logger.debug('Extracted text too large to cache for %s', key[0][:12])
     return text

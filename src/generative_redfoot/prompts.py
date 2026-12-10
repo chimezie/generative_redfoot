@@ -73,8 +73,8 @@ def _signature(abs_path: Path) -> tuple:
             if len(stamps) > MAX_SIGNATURE_FILES:
                 if not _cap_warned:
                     logger.warning(
-                        f'More than {MAX_SIGNATURE_FILES} files beside {abs_path}; edits to included files may need '
-                        'prompts.clear_cache()'
+                        'More than %d files beside %s; edits to included files may need prompts.clear_cache()',
+                        MAX_SIGNATURE_FILES, abs_path,
                     )
                     _cap_warned = True
                 return tuple(stamps)

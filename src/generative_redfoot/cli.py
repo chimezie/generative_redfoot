@@ -188,7 +188,18 @@ def build_app(
     logger: logging.Logger | None = None,
     base_dir=None,
 ) -> FastAPI:
-    '''Create the FastAPI app that runs the PDL program once per POST request (request body -> context marker)'''
+    '''
+    Create the FastAPI app that runs the PDL program once per POST request (request body -> context marker).
+
+    Requests run quietly and never verbose, whatever `verbose` says, and the log gets no request values (prompts,
+    completions, form fields and their names, uploads, header values): in a medical deployment they are PHI.
+
+    Args:
+        base_context: operator variables (`-v`); a form field cannot override them
+        verbose: accepted for compatibility; it no longer changes how requests run
+        logger: the service logger (see `configure_service_logging`)
+        base_dir: the directory the program may open files from
+    '''
     server_config = program_yaml['server']
     request_body_marker = server_config['request_body_marker']
     expected_content_type = server_config.get('content_type')
@@ -212,15 +223,16 @@ def build_app(
         request_id = uuid4()  # unique identifier for log correlation
         content_type = request.headers.get('content-type', '')
         form_data = {}
-        logger.info(f'Request {request_id}: Received request with content type {content_type}')
+        # Only the kind of body is logged: header values (content-type parameters too) are request data
+        kind = next((k for k in ('multipart', 'urlencoded') if k in content_type.lower()), 'raw')
+        logger.info('Request %s: received a %s body', request_id, kind)
         if 'multipart/form-data' in content_type.lower():
             for key, value in (await request.form()).items():
                 if hasattr(value, 'file') and hasattr(value, 'filename'):  # an UploadFile
                     try:
                         file_content = await value.read()
                     except Exception as e:  # noqa: BLE001
-                        logger.warning(f'Request {request_id}: Error reading file upload: {e}')
-
+                        logger.warning('Request %s: could not read a file upload (%s)', request_id, type(e).__name__)
                         form_data[key] = str(value)
                         continue
                     if 'pdf' in (getattr(value, 'content_type', '') or '').lower():
@@ -243,40 +255,39 @@ def build_app(
             try:
                 body_content = body_content.decode('utf-8')
             except UnicodeDecodeError:
-                logger.debug(f'Request {request_id}: Body is not valid UTF-8; keeping raw bytes (e.g. a PDF)')
+                logger.debug('Request %s: body is not valid UTF-8; keeping raw bytes (e.g. a PDF)', request_id)
 
-        # Request data is untrusted: never let a form field replace an operator variable or the message list, and
-        # log the field names only (a value may be large or sensitive)
+        # Request data is untrusted: never let a form field replace an operator variable or the message list.  Field
+        # names are request data too, but these match operator variables (or `_`), so naming them reveals nothing
         ignored_fields = [
             key for key in form_data if key == '_' or (key in base_context and key != request_body_marker)
         ]
         if ignored_fields:
             logger.warning(
-                f'Request {request_id}: Ignoring form fields that would override operator variables or internal '
-                f'state: {ignored_fields}'
+                'Request %s: Ignoring form fields that would override operator variables or internal state: %s',
+                request_id, ignored_fields,
             )
         initial_context = {
             **{k: v for k, v in form_data.items() if k not in ignored_fields},
             **base_context,
             request_body_marker: body_content,
         }
-        logger.debug(
-            f'Request {request_id}: Form data: { {v for k, v in form_data.items() if isinstance(v, str)} }'
-        )
-        logger.info(f'Request {request_id}: Started processing document of length {len(body_content):,} characters')
+        logger.info('Request %s: started on a body of %d characters or bytes', request_id, len(body_content))
         try:
             request_program = make_program(
                 program_yaml, dispatcher, backend, defaults, cache_lookup, initial_context, base_dir=base_dir
             )
             request_program.allow_stdin_read = False  # request data must never make the service wait for input
-            var_names = [v for v in list(initial_context) if v not in form_data] # exclude form names
-            logger.debug(f'Request {request_id}: Initial context variable names: {var_names}')
-            logger.debug(f'Request {request_id}: Named K/V caches (& corresponding cache file): {cache_lookup}')
-            # Model work is blocking; run it off the event loop (one request at a time, in a single worker thread)
+            request_program.quiet = True  # blocks print nothing: prompts and completions are request data
+            operator_names = [name for name in initial_context if name not in form_data]  # never a request's names
+            logger.debug('Request %s: operator variable names: %s', request_id, operator_names)
+            logger.debug('Request %s: named K/V caches: %s', request_id, cache_lookup)
+            # Model work is blocking; run it off the event loop (one request at a time, in a single worker thread).
+            # Never verbose: a verbose backend prints the prompt and every generated token
             async with generation_lock:
                 loop = asyncio.get_running_loop()
-                await loop.run_in_executor(executor, partial(request_program.execute, verbose=verbose))
-            logger.info(f'Request {request_id}: Completed in {time.time() - start_time:.1f} seconds')
+                await loop.run_in_executor(executor, partial(request_program.execute, verbose=False))
+            logger.info('Request %s: completed in %.1f seconds', request_id, time.time() - start_time)
 
             messages = request_program.evaluation_environment.get('_') or []
             if not messages or messages[-1]['role'] != 'assistant':
@@ -403,13 +414,13 @@ def main(
 
     logger, log_level = configure_service_logging(server_config)
     if variables:
-        logger.debug(f'Using variables: {variables} as initial_context')
+        logger.debug('Operator variables (names only): %s', [name for name, _ in variables])
     app = build_app(
         program_yaml, dispatcher, backend, defaults, cache_lookup, dict(variables), verbose, logger, base_dir=base_dir
     )
     host, port = server_config['host'], int(server_config['port'])
-    logger.info(f'Starting generative redfoot service with config: {pdl_file}')
-    logger.info(f'Service will be available at: http://{host}:{port}{server_config["path"]}')
+    logger.info('Starting generative redfoot service with config: %s', pdl_file)
+    logger.info('Service will be available at: http://%s:%s%s', host, port, server_config['path'])
     uvicorn.run(app, host=host, port=port, log_level=log_level.lower())  # noqa: S104 (host comes from the PDL file)
     return 0
 

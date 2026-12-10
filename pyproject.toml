@@ -71,7 +71,7 @@ line-length = 120
 
 [tool.ruff.lint]
 # Comprehensive suite: Style (E/W), Logic (F), Imports (I), Naming (N),
-# Modern Python (UP), Bugbear (B), Quotes (Q), and Security (S)
+# Modern Python (UP), Bugbear (B), Quotes (Q), Security (S) and logging format (G: lazy `%` arguments, no f-strings)
 select = [
     'E', 'W',
     'F',
@@ -80,7 +80,8 @@ select = [
     'UP',
     'B',
     'Q',
-    'S'
+    'S',
+    'G',
 ]
 
 ignore = [

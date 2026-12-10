@@ -38,6 +38,8 @@ from generative_redfoot.expressions import evaluate, resolve_variable_reference,
 from generative_redfoot.paths import contained_path
 from generative_redfoot.pdf_text import extract_pdf_text
 
+logger = logging.getLogger(__name__)
+
 
 def pretty_print_list(my_list, sep=', ', and_char=', & '):
     return (
@@ -182,6 +184,11 @@ class PDLObject(ABC):
         '''
         pass
 
+    def _say(self, *args, **kwargs) -> None:
+        '''Print for a local run; a quiet program (every service request) prints nothing, since output is PHI'''
+        if not getattr(self.program, 'quiet', False):
+            print(*args, **kwargs)
+
     def _open_path(self, path, what: str) -> Path:
         '''The resolved path of a file this block may open: inside the program's base_dir (see paths.py)'''
         program = self.program
@@ -267,11 +274,11 @@ class PDLStructuredBlock:
     def _handle_execution_contribution(self, content: list | str, context: dict):
         if content:
             if 'result' in self.contribute:
-                print(content)
+                self._say(content)
             if 'context' in self.contribute:
                 self.add_message(context, content)  # its own message; a list-form text merges neighbours when done
         if self.var_def:  # `def` binds the result even when it is empty
-            logging.debug(f'Defining variable {self.var_def} with value {content}')
+            logger.debug('Defining variable %s', self.var_def)  # the name only: the value may be request data
             context[self.var_def] = content
 
     def _execute_defs(self, context: dict, verbose: bool = False):
@@ -443,7 +450,7 @@ class PDLText(TextCollator, PDLStructuredBlock):
     def _contribute_string(self, text: str, context: dict):
         '''A string item prints / joins the context according to the `contribute` of its containing text block'''
         if 'result' in self.contribute:
-            print(text)
+            self._say(text)
         if 'context' in self.contribute:
             self.add_message(context, text, merge=True)
 
@@ -469,9 +476,8 @@ class PDLRead(PDLObject, PDLStructuredBlock):
         self._execute_defs(context, verbose)
         resolved = resolve_variable_reference(self.read_from, context)
         if resolved is not self.read_from:  # legacy `{ $name }`: the path is used exactly as it is given
-            file_name = resolved
             if verbose:
-                logging.debug(f'Reading {file_name} from context')
+                logger.debug('read: reading a file named by a context variable')
             content = self._read_file(resolved)
         elif self.read_from is not None:  # a value was written in the PDL file, so it must name a file
             read_from = evaluate(self.read_from, context)
@@ -669,11 +675,8 @@ class PDLModel(PDLObject, PDLStructuredBlock):
 
     def execute(self, context: dict, verbose: bool = False):
         self._execute_defs(context, verbose)
-        source_phrase = ''
-        if self.input:
-            source_phrase = f' from {self.input}'
         if verbose:
-            logging.debug(f'Executing model: {self.model} using {context}{source_phrase}')
+            logger.debug('Executing model %s', self.model)
         response = '.. model response ..'
         self._handle_execution_contribution(response, context)
         return response
@@ -720,12 +723,12 @@ class PDFRead(PDLObject, PDLStructuredBlock):
         source = self.resolve_references(context)
         if self.read_mode in ['PDF_filename_ocr', 'PDF_filename_txt']:
             if verbose:
-                logging.debug(f'Reading PDF content ({self.read_mode}) from filename (in context or given)')
+                logger.debug('Reading PDF content (%s) from a file', self.read_mode)
             path = self._open_path(source, 'PDF file')  # raises before extraction
             file_bytes = path.read_bytes()
         else:
             if verbose:
-                logging.debug(f'Reading PDF content ({self.read_mode}) from bytes ({self.read_from}) in context')
+                logger.debug('Reading PDF content (%s) from bytes in the context', self.read_mode)
             file_bytes = self._pdf_bytes(source)
         content = extract_pdf_text(file_bytes, via_ocr)
         self._handle_execution_contribution(content, context)
@@ -920,6 +923,7 @@ class PDLProgram(PDLObject, PDLStructuredBlock):
         # Relative paths written in the PDL file resolve from here; the CLI passes the PDL file's directory
         self.base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
         self.allow_any_path = allow_any_path  # the operator's opt-out from file containment (paths.py)
+        self.quiet = False  # set for service requests: blocks print nothing (see PDLObject._say)
 
         self.text = PDLText(pdl, self)
         self.cache = pdl.get('cache')
@@ -942,7 +946,7 @@ class PDLProgram(PDLObject, PDLStructuredBlock):
         self.text.resolve_roles(self.role)
 
     def execute(self, verbose: bool = False):
-        if verbose:
+        if verbose and not self.quiet:
             print(f'Executing: {self.description}')
         # The inner PDLText owns the top-level `defs` / `def`, so they take effect exactly once here
         return self.text.execute(self.evaluation_environment, verbose=verbose)
