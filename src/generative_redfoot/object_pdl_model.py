@@ -27,15 +27,18 @@ in how generative AI actions and capabilities can be composed and orchestrated.
 import difflib
 import logging
 import sys
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
+from uuid import uuid4
 from typing import Any
 
 from fastapi import UploadFile
 
 from generative_redfoot.expressions import evaluate, resolve_variable_reference, stringify
 from generative_redfoot.pdf_text import extract_pdf_text
+from generative_redfoot.service_utils import ClientInputError
 
 
 def pretty_print_list(my_list, sep=', ', and_char=', & '):
@@ -156,8 +159,37 @@ text:
   - text: bar
 '''
 
+class PDLSecurePathResolver(ABC):
+    def _validate_and_resolve(self, path) -> Path:
+        '''Return a resolved path inside the program's base_dir, or raise without echoing paths.'''
+        if not isinstance(path, str | os.PathLike) or not path:
+            raise ValueError('read got an empty/invalid path')
+        if '\x00' in os.fspath(path):
+            raise ClientInputError('read got an empty/invalid path')
 
-class PDLObject(ABC):
+        root = self.program.base_dir.resolve()  # resolve the root too, so a symlinked base still matches
+        candidate = Path(path)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+
+        try:
+            resolved = candidate.resolve(strict=True)  # follows links; fails closed on dangling/loop
+        except (OSError, RuntimeError):
+            # Distinguish "outside" (path-free) from "missing inside" (CLI still names the file)
+            fallback = candidate.resolve(strict=False)
+            if not fallback.is_relative_to(root):
+                raise ValueError('read path is outside the program directory') from None
+            raise FileNotFoundError(f'File not found: {fallback}') from None
+
+        if not resolved.is_relative_to(root):
+            if self.program.allow_any_path:
+                logging.warning('Allowing path outide of base as specified')
+            else:
+                raise ValueError('read path is outside the program directory')
+
+        return resolved
+
+class PDLObject(PDLSecurePathResolver):
     '''
     Abstract base class that implements the foundation for the Contextual State Management design pattern.
     All PDL objects inherit from this class and participate in maintaining and updating the conversational
@@ -465,12 +497,11 @@ class PDLRead(PDLObject, PDLStructuredBlock):
             file_name = resolved
             if verbose:
                 logging.debug(f'Reading {file_name} from context')
-            with open(file_name) as file:
-                content = file.read()
+            content = self._read_file(resolved)
         elif self.read_from is not None:  # a value was written in the PDL file, so it must name a file
             read_from = evaluate(self.read_from, context)
-            if not self._is_valid_path(read_from):
-                raise ValueError(f'read {self.read_from!r} evaluated to an empty/invalid path: {read_from!r}')
+            if read_from == '':  # name the expression the author wrote, never a value
+                raise ValueError(f'read {self.read_from!r} gave an empty/invalid path')
             content = self._read_file(read_from)
         else:  # `read:` with no value is the only case that asks the user for input
             if not getattr(self.program, 'allow_stdin_read', True):
@@ -484,30 +515,13 @@ class PDLRead(PDLObject, PDLStructuredBlock):
         self._handle_execution_contribution(content, context)
         return content
 
-    @staticmethod
-    def _is_valid_path(value) -> bool:
-        '''Whether an evaluated `read` value can be used as a path (a non-empty string or a path-like object)'''
-        if isinstance(value, str):
-            return bool(value)  # an expression that evaluated to '' is an author mistake, not an empty prompt
-        try:
-            Path(value)
-        except TypeError:
-            return False
-        return True
-
     def _read_file(self, read_from) -> str:
-        '''Read a file named in the PDL file (relative paths are relative to the PDL file's directory)'''
-        try:
-            path = Path(read_from)
-        except TypeError as exc:
-            raise ValueError(f'read expects a file path or no value, got {read_from!r}') from exc
-        if not path.is_absolute():
-            path = self.program.base_dir / path
+        '''Read a file named in the PDL file, refusing anything outside the program's base_dir'''
+        path = self._validate_and_resolve(read_from)
         try:
             return path.read_text(encoding='utf-8')
         except FileNotFoundError:
             raise FileNotFoundError(f'File not found: {path}') from None
-
 
 class PDLRepeat(PDLObject, PDLStructuredBlock):
     '''
@@ -732,12 +746,8 @@ class PDFRead(PDLObject, PDLStructuredBlock):
         if self.read_mode in ['PDF_filename_ocr', 'PDF_filename_txt']:
             if verbose:
                 logging.debug(f'Reading PDF content ({self.read_mode}) from filename (in context or given)')
-            if not source:
-                raise ValueError('PDF file path is empty or None')
-            try:
-                file_bytes = Path(source).read_bytes()
-            except FileNotFoundError:
-                raise FileNotFoundError(f'PDF file does not exist: {source}') from None
+            path = self._validate_and_resolve(source)  # raises before extraction
+            file_bytes = path.read_bytes()
         else:
             if verbose:
                 logging.debug(f'Reading PDF content ({self.read_mode}) from bytes ({self.read_from}) in context')
@@ -922,7 +932,11 @@ class PDLProgram(PDLObject, PDLStructuredBlock):
     INTERNAL_CACHE_NAME = '*'
     KEYS = frozenset({'text'})  # the top level also accepts `cache` and `server`, passed as extra keys
 
-    def __init__(self, pdl: dict, dispatcher: ParseDispatcher = None, initial_context: dict = None, base_dir=None):
+    def __init__(self, pdl: dict,
+                 dispatcher: ParseDispatcher = None,
+                 initial_context: dict = None,
+                 base_dir=None,
+                 allow_any_path=False):
         validate_block_keys(pdl, PDLProgram, extra_keys=('cache', 'server'))
         if dispatcher is None:
             self.dispatcher = ParseDispatcher()
@@ -930,6 +944,10 @@ class PDLProgram(PDLObject, PDLStructuredBlock):
             self.dispatcher = dispatcher
         # Relative paths written in the PDL file resolve from here; the CLI passes the PDL file's directory
         self.base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
+
+        #Override to path resolution
+        self.allow_any_path = allow_any_path
+
         self.text = PDLText(pdl, self)
         self.cache = pdl.get('cache')
         self._get_common_attributes(pdl)

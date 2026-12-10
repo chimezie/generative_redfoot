@@ -1,3 +1,7 @@
+'''
+Whole-program shapes: nested text, read, repeat and PDF blocks, checked through the resulting evaluation environment.
+'''
+
 import logging
 import pathlib
 import shutil
@@ -104,10 +108,13 @@ def test_mixed_role_to_result():
 @pytest.mark.integration  # needs pymupdf and OCR support
 @pytest.mark.skipif(shutil.which('tesseract') is None, reason='OCR needs tesseract (brew install tesseract)')
 def test_pdf_and_long_string():
+    '''
+    A PDF read inside a text block is joined with a long string into one user message (needs Tesseract).
+    '''
     pdl = PDL.replace('__TEST_PDF__', str(pathlib.Path(__file__).parent / 'Test.pdf'))
     dispatcher = ParseDispatcher()
     dispatcher.DISPATCH_RESOLUTION_ORDER = [PDLRead, PDLText, PDFRead]
-    p = PDLProgram(yaml.safe_load(pdl), dispatcher=dispatcher)
+    p = PDLProgram(yaml.safe_load(pdl), dispatcher=dispatcher, base_dir=pathlib.Path(__file__).parent)
     p.execute()
     assert p.evaluation_environment == {'_': [{'content': 'The quick brown fox jumped over the lazy moon \nBlazay skidaddle\n',
                                                'role': 'user'}]}
