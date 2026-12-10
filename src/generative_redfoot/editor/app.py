@@ -4,13 +4,17 @@ The FastAPI layer of the PDL editor: a thin shell over `specs`, `convert`, `vali
 The editor has no login and can write files, so it is meant for the local machine.  Two checks keep other web pages
 the user has open from using it: requests must name an expected `Host` (which defeats DNS rebinding), and anything
 with a body must be `application/json`, which a foreign page cannot send without a CORS preflight that is never
-granted.  Errors are `application/problem+json` and say nothing about the server's internals.
+granted.  Errors are `application/problem+json` and say nothing about the server's internals: a refusal's `detail`
+explains it in terms of the user's own request, and an unexpected failure gets only an incident id, which the log
+records with the exception type and stack frames (never the message, which could quote a file).
 '''
 
 import json
 import logging
 from collections.abc import Mapping
+from http import HTTPStatus
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -27,6 +31,7 @@ from generative_redfoot.editor.convert import (
 )
 from generative_redfoot.editor.files import MAX_FILE_BYTES, FileError, FileStore, version_of
 from generative_redfoot.editor.validate import check
+from generative_redfoot.service_utils import PROBLEM_JSON, install_problem_handlers, problem_response
 
 STATIC_DIR = Path(__file__).parent / 'static'
 LOCAL_HOSTS = ('127.0.0.1', 'localhost', '::1')
@@ -42,9 +47,16 @@ logger = logging.getLogger(__name__)
 
 
 def problem(status: int, detail: str, **extra) -> JSONResponse:
-    '''An RFC 9457 problem response'''
-    body = {'type': 'about:blank', 'title': 'Request failed', 'status': status, 'detail': detail, **extra}
-    return JSONResponse(body, status_code=status, media_type='application/problem+json')
+    '''
+    An RFC 9457 problem response for a refused request, with the standard title for its status.
+
+    Args:
+        status: the HTTP status
+        detail: what was wrong with the request, in the user's terms (never server internals)
+        extra: extension members, such as `blockId` for the block to mark
+    '''
+    body = {'type': 'about:blank', 'title': HTTPStatus(status).phrase, 'status': status, 'detail': detail, **extra}
+    return JSONResponse(body, status_code=status, media_type=PROBLEM_JSON)
 
 
 def _host_name(header: str) -> str:
@@ -86,6 +98,7 @@ def build_editor_app(root, dispatcher, allowed_hosts=LOCAL_HOSTS) -> FastAPI:
     catalog = specs.catalog(dispatcher)  # checks every EDITOR declaration before anything is served
     store = FileStore(root)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    install_problem_handlers(app)  # the framework's own errors (unknown path, wrong method) are problem+json too
 
     @app.middleware('http')
     async def guard(request: Request, call_next):
@@ -93,9 +106,8 @@ def build_editor_app(root, dispatcher, allowed_hosts=LOCAL_HOSTS) -> FastAPI:
             return problem(403, 'unexpected Host header')
         try:
             response = await call_next(request)
-        except Exception as exc:  # noqa: BLE001 (the client gets no internals; the log gets the type only)
-            logger.error('Editor request %s %s failed: %s', request.method, request.url.path, type(exc).__name__)
-            response = problem(500, 'the editor hit an internal error')
+        except Exception as exc:  # noqa: BLE001 (the client gets an incident id; the log gets type and frames)
+            response = problem_response(logger, uuid4(), exc)
         response.headers.update(SECURITY_HEADERS)
         return response
 

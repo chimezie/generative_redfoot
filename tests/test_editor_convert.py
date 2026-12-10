@@ -45,6 +45,8 @@ ODD_VALUES = [
     'cache:\ntext: [a]',
     'cache: {odd: shape}\nserver: nonsense\ntext: [a]',
     'server: {host: h, port: "80", path: /x, request_body_marker: m, extra: 1}\ntext: [a]',
+    'server: {host: h, port: 1, path: /x, request_body_marker: m, max_tokens: 100, request_timeout_seconds: 2.5}\n'
+    'text: [a]',
     'surprise: 1\ntext: {model: m}\ndefs: [not, a, mapping]',
     'description: no text at all',
     '1: numeric key\ntext: [a]',
@@ -347,3 +349,21 @@ def test_removing_every_row_removes_the_key():
     state = yaml_to_workspace('text:\n- model: m\n  parameters: {max_tokens: 5}\n', make_dispatcher())
     model_block(state)['extraState']['rows']['parameters'] = 0
     assert workspace_to_program(state, make_dispatcher()).data == {'text': [{'model': 'm'}]}
+
+
+def test_server_limits_are_fields_of_the_server_block():
+    '''The `server` section's limit keys get their own fields on the server block, not "other keys" rows'''
+    state, _ = round_trip('server: {host: h, port: 1, path: /x, request_body_marker: m, max_pdf_pages: 50}\ntext: [a]')
+
+    def find(node):
+        if isinstance(node, dict):
+            if node.get('type') == 'pdl_server':
+                return node
+            node = list(node.values())
+        if isinstance(node, list):
+            return next((found for item in node if (found := find(item))), None)
+        return None
+
+    server = find(state)
+    assert server['fields']['max_pdf_pages'] == '50'
+    assert server.get('extraState', {}).get('rows', {}).get('_extra', 0) == 0

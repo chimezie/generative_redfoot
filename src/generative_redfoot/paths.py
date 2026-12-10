@@ -23,6 +23,10 @@ from generative_redfoot.service_utils import ClientInputError
 logger = logging.getLogger(__name__)
 
 
+class OutsideRootsError(ValueError):
+    '''A path resolves outside every allowed directory (the message never names it)'''
+
+
 def contained_path(path, roots, *, allow_any: bool = False, what: str = 'file') -> Path:
     '''
     Resolve `path` and require it to be inside one of `roots`; return the resolved path.
@@ -35,7 +39,8 @@ def contained_path(path, roots, *, allow_any: bool = False, what: str = 'file') 
 
     Raises:
         ClientInputError: the path holds a NUL byte (request data, so a service answers 400)
-        ValueError: the path is not a non-empty string or path-like value, or it is outside every root
+        OutsideRootsError: the path is outside every root (a ValueError)
+        ValueError: the path is not a non-empty string or path-like value, or cannot be resolved
         FileNotFoundError: the path is inside a root (or allowed anyway) but does not exist; this message names it
     '''
     if isinstance(path, bytes) or not isinstance(path, str | os.PathLike):  # no file descriptors or byte paths
@@ -62,7 +67,7 @@ def contained_path(path, roots, *, allow_any: bool = False, what: str = 'file') 
         missing = True
     if not any(resolved.is_relative_to(root) for root in resolved_roots):
         if not allow_any:
-            raise ValueError(f'{what} is outside the allowed directories')
+            raise OutsideRootsError(f'{what} is outside the allowed directories')
         logger.warning('Opening a %s outside the allowed directories (allow_any_path is on)', what)
     if missing:
         raise FileNotFoundError(f'{what} does not exist: {resolved}')

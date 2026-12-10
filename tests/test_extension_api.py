@@ -70,3 +70,19 @@ def test_run_pdl_with_a_model_block():
 def test_run_pdl_reports_a_typo():
     with pytest.raises(ValueError, match="did you mean 'parameters'"):
         run_pdl('description: t\ntext:\n- model: some/model\n  paramters: {}\n')
+
+
+def test_run_pdl_is_contained_unless_allowed(tmp_path):
+    '''
+    `run_pdl` refuses a file outside `base_dir` by default, and reads it with `allow_any_path=True`.
+
+    Args:
+        tmp_path: pytest fixture; holds `base/` and an `outside.txt` beside it.
+    '''
+    (tmp_path / 'base').mkdir()
+    (tmp_path / 'outside.txt').write_text('outside text', encoding='utf-8')
+    pdl = f'text:\n  - read: {tmp_path / "outside.txt"}\n'
+
+    with pytest.raises(ValueError, match='outside the allowed directories'):
+        run_pdl(pdl, base_dir=tmp_path / 'base')
+    assert run_pdl(pdl, base_dir=tmp_path / 'base', allow_any_path=True).result == 'outside text'

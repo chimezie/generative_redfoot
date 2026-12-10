@@ -31,6 +31,11 @@ def test_a_good_program_has_no_issues():
         ('cache: [{text: [{content_model: m, name: n}]}]\ntext: [a]\n', 'cache[0].text[0]', "'file'"),
         ('server: {host: h, port: 1, path: /p}\ntext: [a]\n', 'server.request_body_marker', 'request_body_marker'),
         ('server: {host: h, port: x, path: /p, request_body_marker: m}\ntext: [a]\n', 'server.port', 'number'),
+        (
+            'server: {host: h, port: 1, path: /p, request_body_marker: m, max_tokens: 0}\ntext: [a]\n',
+            'server.max_tokens',
+            'positive whole number',
+        ),
     ],
 )
 def test_mistakes_are_reported_where_they_are(source, path, fragment):

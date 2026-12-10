@@ -60,12 +60,14 @@ class PDLRun:
     backend: InMemoryBackend
 
 
-def run_pdl(pdl, *, blocks=(), responses=('ok',), context=None, base_dir=None) -> PDLRun:
+def run_pdl(pdl, *, blocks=(), responses=('ok',), context=None, base_dir=None, allow_any_path=False) -> PDLRun:
     '''
     Build and run a PDL program with an in-memory backend.
 
     `pdl` is YAML text or an already-parsed mapping, `blocks` are extension classes registered on the dispatcher,
-    `responses` are the backend's replies, and `context` is the initial evaluation environment.
+    `responses` are the backend's replies, and `context` is the initial evaluation environment.  Files are opened from
+    `base_dir` (default: the current directory); `allow_any_path=True` lets the program open files elsewhere, with a
+    warning, as `--allow-any-path` does for the CLI.
     '''
     program_yaml = yaml.safe_load(pdl) if isinstance(pdl, str) else pdl
     dispatcher = make_dispatcher()
@@ -73,7 +75,8 @@ def run_pdl(pdl, *, blocks=(), responses=('ok',), context=None, base_dir=None) -
         dispatcher.register(block)
     backend = InMemoryBackend(responses)
     program = make_program(
-        program_yaml, dispatcher, backend, GenerationDefaults(), {}, context or {}, base_dir=base_dir
+        program_yaml, dispatcher, backend, GenerationDefaults(), {}, context or {}, base_dir=base_dir,
+        allow_any_path=allow_any_path,
     )
     result = program.execute()
     return PDLRun(result, program.evaluation_environment, backend)

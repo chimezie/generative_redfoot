@@ -39,11 +39,12 @@ kept as extra name / value rows (`EXTRA_KEY`), shown only when there are some.
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import lru_cache
 
 from generative_redfoot.extensions.loom import WorldLoomRead
 from generative_redfoot.extensions.mlx import CachePrep, MLXAPSModel, MLXModelEvaluation
+from generative_redfoot.limits import Limits
 from generative_redfoot.object_pdl_model import (
     COMMON_KEYS,
     PDF_READ_MODES,
@@ -231,6 +232,7 @@ CACHE_PREP_SPEC = BlockSpec(
     colour=330,
 )
 PDF_SPEC = BlockSpec('pdl_pdf', 'PDF', modes=tuple(PDF_READ_MODES), colour=40)
+LIMIT_KEYS = tuple(limit.name for limit in fields(Limits))  # the `server` keys that limit one request
 SERVER_SPEC = BlockSpec(
     SERVER_TYPE,
     'server',
@@ -242,6 +244,7 @@ SERVER_SPEC = BlockSpec(
         Key('content_type'),
         Key('log_level'),
         Key('log_path'),
+        *(Key(name, 'yaml') for name in LIMIT_KEYS),  # limits.Limits; optional, each has a default
     ),
     colour=0,
     common=False,

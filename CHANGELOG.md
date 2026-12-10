@@ -21,6 +21,10 @@
 - `extension_api.contained_path` (`generative_redfoot.paths`): the containment check, for extension blocks that open
   files (`self._open_path(path, what)` on a block)
 - `generative_redfoot.limits`: `Limits`, `RequestBudget`, `LimitExceededError`, `DeadlineExceededError`
+- `run_pdl(..., allow_any_path=True)`, and `paths.OutsideRootsError` (a `ValueError`) for a path outside every allowed
+  directory
+- `redfoot-editor`: the `server` block has fields for the six limit keys and reports a limit that is not a positive
+  number; editor errors use the standard status titles, and an unexpected failure gives only an incident id
 
 ### Changed
 - `cli.check_cache_shape`: the `cache` section's layout check, split out of `prepare_caches` so it can be used without

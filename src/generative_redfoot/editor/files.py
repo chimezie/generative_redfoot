@@ -1,15 +1,18 @@
 '''
 The editor's view of the file system: PDL files under one root directory, and nothing else.
 
-Every name that arrives from the browser is resolved (following symlinks) and must stay inside the root, the same
-containment idea the interpreter applies to files a program names.  Saving is atomic, and a version token (a hash of
-the content that was opened) keeps the editor from silently overwriting a file that changed on disk in the meantime.
+Every name that arrives from the browser is resolved (following symlinks) and must stay inside the root, with the
+same check (`paths.contained_path`) the interpreter applies to files a program names.  Saving is atomic, and a version
+token (a hash of the content that was opened) keeps the editor from silently overwriting a file that changed on disk in
+the meantime.
 '''
 
 import hashlib
 import os
 import tempfile
 from pathlib import Path
+
+from generative_redfoot.paths import OutsideRootsError, contained_path
 
 SUFFIXES = ('.pdl', '.yaml', '.yml')
 SKIPPED_DIRS = frozenset({'node_modules', '__pycache__', 'venv', 'dist', 'build'})  # plus anything starting with `.`
@@ -49,11 +52,13 @@ class FileStore:
         if any(part.startswith('.') for part in Path(name).parts):
             raise FileError('hidden files and `..` are not allowed')
         try:
+            path = contained_path(name, [self.root])
+        except FileNotFoundError:  # inside the root but not there yet: a file about to be created
             path = (self.root / name).resolve()
-        except (OSError, RuntimeError) as exc:  # e.g. a symlink loop or a name that is too long
-            raise FileError('that path cannot be used') from exc
-        if not path.is_relative_to(self.root):
-            raise FileError('that path leaves the editor root', 403)
+        except OutsideRootsError:
+            raise FileError('that path leaves the editor root', 403) from None
+        except ValueError:  # unresolvable: a symlink loop, a name that is too long
+            raise FileError('that path cannot be used') from None
         # Checked on both names, so a `.pdl` symlink cannot expose some other kind of file
         if Path(name).suffix.lower() not in SUFFIXES or path.suffix.lower() not in SUFFIXES:
             raise FileError(f'only {", ".join(SUFFIXES)} files can be edited')

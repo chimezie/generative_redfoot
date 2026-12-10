@@ -129,3 +129,10 @@ def test_internal_errors_reveal_nothing(root, monkeypatch):
     response = call(root, 'GET', '/api/files/a.pdl')
     assert response.status_code == 500
     assert 'secret' not in response.text
+    assert response.json()['instance'].startswith('urn:uuid:')
+
+
+def test_unknown_paths_are_problem_documents(root):
+    response = call(root, 'GET', '/api/nothing-here')
+    assert response.status_code == 404
+    assert response.headers['content-type'] == 'application/problem+json'

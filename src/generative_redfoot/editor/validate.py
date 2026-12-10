@@ -8,16 +8,18 @@ editor never has rules of its own that could drift from the interpreter's.
 The interpreter stops at the first mistake and does not say where it was, so each block is also built on its own: the
 innermost blocks that fail are the ones reported.  A placeholder (a block of an extension that was not loaded) gets a
 message saying so, rather than the interpreter's, which would print the whole mapping.  The `cache` and `server`
-sections are only checked by the CLI when a program is run, so their layout is checked here as well.
+sections are only checked by the CLI when a program is run, so their layout (and the `server` limits) is checked here
+as well.
 '''
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from types import SimpleNamespace
 
 from generative_redfoot.cli import check_cache_shape
 from generative_redfoot.editor.convert import Program, claimer, placeholder_name
 from generative_redfoot.extensions.mlx import CachePrep
+from generative_redfoot.limits import Limits
 from generative_redfoot.object_pdl_model import PDLProgram, PDLText
 
 SERVER_REQUIRED = ('request_body_marker', 'path', 'host', 'port')  # what `build_app` and `main` read
@@ -105,6 +107,11 @@ def _server_issues(program: Program) -> list[Issue]:
             int(server['port'])
         except (TypeError, ValueError):
             issues.append(Issue('server.port', f'port must be a number, got {server["port"]!r}', block_id))
+    for key in server.keys() & {limit.name for limit in fields(Limits)}:  # the service refuses to start on these
+        try:
+            Limits.from_server({key: server[key]})
+        except ValueError as exc:
+            issues.append(Issue(f'server.{key}', str(exc), block_id))
     return issues
 
 

@@ -130,7 +130,7 @@ A program may only open files inside the PDL file's directory (and, for Wordloom
 `PDF_filename_*`, `read_from_wordloom` and `cot_prefix` paths are resolved, symbolic links included, and refused if they
 end up anywhere else.  Relative paths resolve from the PDL file's directory.  `--allow-any-path` lifts this for a
 trusted local run and logs a warning for each file opened outside; a program with a `server` section refuses it.  The
-library equivalent is `make_program(..., allow_any_path=True)`.
+library equivalents are `make_program(..., allow_any_path=True)` and `run_pdl(..., allow_any_path=True)`.
 
 A minimal chatbot:
 
