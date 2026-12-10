@@ -107,9 +107,12 @@ class FileStore:
         data = text.encode('utf-8')
         if len(data) > MAX_FILE_BYTES:
             raise FileError('the program is too large to save', 413)
-        if not path.parent.is_dir():
+        try:  # before Python 3.14 these raise, rather than return False, for e.g. a name that is too long
+            has_parent, exists = path.parent.is_dir(), path.exists()
+        except OSError as exc:
+            raise FileError(f'{name} cannot be written', 403) from exc
+        if not has_parent:
             raise FileError(f'the directory for {name} does not exist', 404)
-        exists = path.exists()
         if version is None and exists:
             raise FileError(f'{name} already exists', 409)
         if version is not None and (not exists or version_of(self.read(name)) != version):
