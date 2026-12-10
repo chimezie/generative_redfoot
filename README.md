@@ -14,6 +14,8 @@ libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt 
 - [PDL compatibility](#pdl-compatibility)
 - [Caching](#caching)
 - [Service Deployment](#service-deployment)
+  - [Limits](#limits)
+  - [Logs and errors](#logs-and-errors)
 - [Extensions](#extensions)
   - [PDF Reading](#pdf-reading)
   - [Draft Model Support](#draft-model-support)
@@ -27,6 +29,7 @@ libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt 
 - [Examples](#examples)
 - [Environment variables](#environment-variables)
 - [Development and testing](#development-and-testing)
+- [Upgrading from 0.3](#upgrading-from-03)
 - [Upgrading from 0.2](#upgrading-from-02)
 - [PDL editor](#pdl-editor)
 - [Roadmap](#roadmap)
@@ -110,6 +113,8 @@ Options:
   --verbose / --no-verbose
   -v, --variables <TEXT TEXT>...  Key/value pair injected into the PDL context
   --extension MODULE              Load block classes from a Python module or .py file (repeatable)
+  --allow-any-path                Let a local run open files outside the
+                                  directory of PDL_FILE (refused for services)
   --help                          Show this message and exit.
 
 generative_redfoot document.pdl
@@ -120,6 +125,12 @@ The main argument is a PDL program (a YAML file), possibly with extensions of th
 generative_redfoot.  `-v` variables seed the program's context and can be referenced from blocks with expressions (for
 example `PDF_filename_txt: ${ context_file }`) or used as [Wordloom](#prompt-management-via-wordloom) markers.  With
 `--verbose`, the model blocks also report how many prompt tokens were sent and how many were already cached.
+
+A program may only open files inside the PDL file's directory (and, for Wordloom files, the prompts directory): `read`,
+`PDF_filename_*`, `read_from_wordloom` and `cot_prefix` paths are resolved, symbolic links included, and refused if they
+end up anywhere else.  Relative paths resolve from the PDL file's directory.  `--allow-any-path` lifts this for a
+trusted local run and logs a warning for each file opened outside; a program with a `server` section refuses it.  The
+library equivalent is `make_program(..., allow_any_path=True)`.
 
 A minimal chatbot:
 
@@ -360,6 +371,7 @@ Server configuration parameters:
 - `content_type`: Expected content type of incoming requests (optional - if omitted, any content type is accepted)
 - `log_level`: Logging level (debug, info, warning, error)
 - `log_path`: Path to log file
+- the [limits](#limits) below, each optional
 
 The service accepts POST requests with the specified content type and processes the request body using the PDL program. The result is returned as plain text.
 
@@ -371,18 +383,19 @@ The `request_body_marker` is used to bind incoming request content to a context 
 - `multipart/form-data` and `application/x-www-form-urlencoded` posts bind **every** form field to a variable of the
   same name; file parts become text if they decode as UTF-8 and raw bytes otherwise (PDF parts are always bytes, for
   `PDF_raw_read_*`).  The marker's own field is the request body and wins for that name.  A form field never
-  overrides a `-v` operator variable or the message list (`_`): such fields are ignored, and their names are logged
-  at WARNING (never their values).
+  overrides a `-v` operator variable or the message list (`_`): such fields are ignored, and their names, which are
+  operator variable names, are logged at WARNING (never their values).
 - If `content_type` is set, other content types get **415**; this applies to raw bodies only, since form posts
-  (`multipart/form-data`, URL-encoded) are accepted whatever `content_type` says.  Errors while running the program give **500** with the
-  message.  The response is the final assistant message as `text/plain`.
+  (`multipart/form-data`, URL-encoded) are accepted whatever `content_type` says.  The response is the final assistant
+  message as `text/plain`; errors are described under [Logs and errors](#logs-and-errors).
 - `-v` variables from the command line are the operator's variables, available to every request's program, and are
   never overridden by form fields.
 - `read:` with no value has no standard input to read in a service; it fails the request instead of waiting for the
   keyboard.  A `read:` with a written `${ ... }` value must name a file.
-- `PDF_filename_*` relative paths resolve from the current directory, while `read` relative paths resolve from the
-  PDL file's directory.
-- Requests are processed **one at a time**: MLX generation runs in a single worker thread and further requests wait.
+- A request can only make the program open files inside the PDL file's directory (or the prompts directory, for
+  Wordloom files); `--allow-any-path` is refused for services.  Relative paths resolve from the PDL file's directory.
+- Generation runs **one request at a time** in a single worker thread.  Up to `max_concurrent_requests` requests wait
+  their turn; more get **503** at once.
 - Models are loaded once and reused across requests; the prefix cache file is re-read per request.
 
 With [`examples/pdf_service/service.pdl`](examples/pdf_service/), run from that directory:
@@ -391,6 +404,44 @@ With [`examples/pdf_service/service.pdl`](examples/pdf_service/), run from that 
 generative_redfoot service.pdl
 curl -X POST -H 'Content-Type: application/pdf' --data-binary @../../tests/Test.pdf http://127.0.0.1:8667/brief
 curl -X POST -F 'document_text=@../../tests/Test.pdf;type=application/pdf' http://127.0.0.1:8667/brief
+```
+
+### Limits
+
+One request cannot make a service read, loop, generate or wait without bound.  Each limit has a default; set a key in
+the `server` section to change it.  A request cannot raise any of them, and a value that is not a positive number stops
+the service from starting.
+
+| `server` key | Default | Over the limit |
+|---|---|---|
+| `max_request_bytes` | 16 MiB (16777216) | **413**, counted on the bytes received (a chunked body with no length too) |
+| `max_repeat_iterations` | 10000 | the request fails; one total per request, shared by every `repeat`, however it stops |
+| `max_tokens` | 32768 | a larger `max_tokens` (from the program or the request) is lowered to it |
+| `max_pdf_pages` | 1000 | the request fails |
+| `max_concurrent_requests` | 8 | **503** at once instead of waiting |
+| `request_timeout_seconds` | 600 | **504**; the program starts no further model calls or loop iterations |
+
+Two caps apply everywhere, services or not: one `${ ... }` evaluation may build at most 32 million characters, and one
+Wordloom load may include at most 16 MiB of files.
+
+### Logs and errors
+
+In a medical deployment, request text, prompts and completions are all protected health information, so a service
+keeps them out of its log and output:
+
+- A request prints nothing to stdout, even with `--verbose`, and never runs the model verbose.
+- The log records the request's incident id, the kind of body (raw, multipart or URL-encoded), sizes, timings, the
+  names of `-v` operator variables and of ignored form fields, never a value: no body, form field (name or value),
+  upload, header value, `def` value, model output or rejected path.
+- Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json` response with the
+  standard title for its status and an `instance` of `urn:uuid:<incident id>`, and no error message.  The log has an
+  ERROR record with the same id, the exception type and the stack frames (not the message).  A request whose own data
+  is invalid (a path with a NUL byte) gets **400**; a failure running the program gets **500**.  The framework's own
+  errors (**404**, **405**, a malformed form) are answered the same way.
+
+```json
+{"type": "about:blank", "title": "Internal Server Error", "status": 500,
+ "instance": "urn:uuid:2f1c9e4a-6d0b-4f7e-9a51-3c8d2b7e10f4"}
 ```
 
 ### Variables and Protocol Binding
@@ -419,6 +470,8 @@ text:
 An undefined variable, a syntax error or any other failure while evaluating an expression raises a `ValueError` that
 names the expression and the original exception.  Values that come from the context, files, request bodies, model
 output and Wordloom items are never re-evaluated, so a document that happens to contain `${` passes through untouched.
+Expressions run in Jinja's immutable sandbox: they can read context values but not change lists or dicts in place
+(`append`, `update`, ...), and one evaluation may build at most 32 million characters.
 
 The legacy non-standard `{ $variable_name }` mapping still works wherever a value is resolved from the context.  It is
 particularly useful for service protocol parameters:
@@ -504,8 +557,8 @@ text:
 
 The enhanced PDF processing includes robust error handling and content validation:
 
-- **File Path Validation** (`PDF_filename_*`): checks that the path exists and is readable; relative paths resolve
-  from the current directory
+- **File Path Validation** (`PDF_filename_*`): the path must name an existing file inside the program's directory;
+  relative paths resolve from that directory
 - **Raw Content Processing** (`PDF_raw_read_*`): accepts uploads, `bytes` and `bytearray`; a string is PDF content,
   not a path
 - **UploadFile Support**: Direct integration with FastAPI's UploadFile objects for web services
@@ -615,10 +668,14 @@ Paths resolve like this:
 
 - a bare filename (`prompt_library.toml`) is looked up in `prompts/` under the project root (the current directory,
   or `$GENERATIVE_REDFOOT_ROOT`; `$GENERATIVE_REDFOOT_PROMPTS_DIR` overrides the `prompts/` directory itself)
-- a path with a directory part, including `./prompt_library.toml`, is relative to the current directory
+- a path with a directory part, including `./prompt_library.toml`, is relative to the PDL file's directory
 - an absolute path is used as given
 
-> **Upgrading:** a bare filename used to mean "relative to the current directory"; use `./name.toml` for that.
+Either way, the loom file must be inside the PDL file's directory or the prompts directory (see `--allow-any-path` in
+[Usage](#usage)).  The files one load includes may add up to at most 16 MiB.
+
+> **Upgrading from 0.2:** a bare filename used to mean "relative to the current directory"; use `./name.toml` for
+> that (relative to the PDL file's directory since 0.4).
 
 Items whose text has `_m = ["marker", ..]` are templates: each marker is filled from the PDL context variable of the
 same name (for example the service's `request_body_marker`).  Items without markers are used verbatim, so literal
@@ -646,7 +703,7 @@ as the system prompt and the `hello_prompt` language item from the same file is 
 If specified within a model block, the `cot_prefix` parameter takes a path to a file that captures COT few shot content 
 as a file in the [LLM chat conversation](https://model-spec.openai.com/2025-02-12.html#definitions) JSON format.  This 
 will be incorporated into the conversation structure to ensure this files content is used as few shot / COT for the 
-model generation
+model generation.  The file must be inside the program's directory, and a relative path resolves from it.
 
 ### Abstractive proposition segmentation (APS)
 
@@ -711,6 +768,10 @@ from generative_redfoot.extension_api import run_pdl
 run = run_pdl('text:\n  - shout: hi\n', blocks=[Shout])
 assert run.result == 'HI'  # the backend and final context are on `run` too
 ```
+
+A block that opens a file should resolve its path with `self._open_path(path, what)` (or
+`extension_api.contained_path(path, roots)`), which keeps it inside the program's directory and returns the resolved
+path to open; opening a file any other way bypasses containment.  `what` names the file in messages, e.g. `'cot file'`.
 
 See [`examples/custom_block/`](examples/custom_block/) for a model subclass that critiques its own answer.
 
@@ -861,8 +922,10 @@ the `gemma_aps` extra (`uv pip install '.[gemma_aps]'`).
 | `GENERATIVE_REDFOOT_TEST_MODEL` | model for the integration tests (default `mlx-community/Qwen3-0.6B-4bit`) |
 
 Security notes: `--trust-remote-code` is off by default and should stay off unless you trust the model repository.
-Wordloom file inclusion cannot escape its base directory, but included *content* goes straight into prompts, so only
-include files you trust.
+Files a program opens are confined to its directory (see [Usage](#usage)), services keep request values out of logs
+and errors and limit what one request may use (see [Service Deployment](#service-deployment)).  Wordloom file
+inclusion cannot escape its base directory, but included *content* goes straight into prompts, so only include files
+you trust.
 
 ## Development and testing
 
@@ -891,11 +954,32 @@ See [AGENTS.md](AGENTS.md) for conventions.  Layout:
 | `src/generative_redfoot/prompts.py` | shared Wordloom loader |
 | `src/generative_redfoot/pdf_text.py` | PDF text / OCR extraction and its result cache |
 | `src/generative_redfoot/cli.py` | CLI, cache bootstrap, `build_app` (FastAPI) |
+| `src/generative_redfoot/paths.py` | `contained_path`, the check every opened file passes |
+| `src/generative_redfoot/limits.py` | service limits (`Limits`) and the per-request budget |
+| `src/generative_redfoot/service_utils.py` | problem+json responses and the request body size limit |
 | `docs/` | the README diagrams: a `.json` source for each, with the `.svg` and `.png` drawn from it |
 
 The diagrams are drawn with [open-diagram](https://pypi.org/project/open-diagram/) (`pip install open-diagram`, not a
 project dependency; the PNG needs Chrome or Chromium).  Edit the `.json` source, never the `.svg`, and redraw it when
 the code it shows changes (the CLI, `ParseDispatcher`, `extension_api.py` or `examples/custom_block/`).
+
+## Upgrading from 0.3
+
+- **Files must be inside the program's directory.**  `read`, `PDF_filename_*`, `read_from_wordloom` and `cot_prefix`
+  can no longer open files elsewhere, even with a path written in the PDL file; a loom may also be in the prompts
+  directory.  Move the files, or run locally with `--allow-any-path` (`make_program(..., allow_any_path=True)` in the
+  library).  Services cannot opt out.
+- Relative `PDF_filename_*` paths and looms named like `./name.toml` resolve from the PDL file's directory, not the
+  current directory; this only matters when you run from another directory.
+- Service errors are `application/problem+json` without the error message; find the failure in the log by the
+  response's `instance` id.  Clients that read the 500 body's text should read `instance` instead.
+- A service prints nothing and logs no request values, and `--verbose` no longer makes requests verbose; use
+  `log_level: debug` for more detail in the log.
+- Services have [limits](#limits) by default.  Raise any that a legitimate request needs (for example
+  `max_request_bytes` for large uploads, or `max_tokens` above 32768) in the `server` section.  More than 8 requests in
+  flight now get 503 instead of waiting.
+- `${ ... }` expressions can no longer change context values in place (`value.append(...)`); build a new value instead.
+- `jinja2` 3.1.6 and `starlette` 1.3.1 are the minimum versions.
 
 ## Upgrading from 0.2
 

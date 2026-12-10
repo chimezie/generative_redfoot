@@ -54,7 +54,9 @@ use `InMemoryBackend` and run anywhere.
 ## Prompts
 
 Loom files named by bare filename resolve to `<root>/prompts/` (root = `$GENERATIVE_REDFOOT_ROOT` or cwd);
-`./name.toml` is cwd-relative; absolute paths are used as given. No inline LLM prompts in Python source.
+`./name.toml` resolves from the program's directory (the PDL file's, for the CLI); absolute paths are used as given.
+Every file a program opens must pass `paths.contained_path` (inside the program's directory, or the prompts directory
+for looms). No inline LLM prompts in Python source.
 
 ## Conventions
 
