@@ -458,7 +458,8 @@ def main(
     host, port = server_config['host'], int(server_config['port'])
     logger.info('Starting generative redfoot service with config: %s', pdl_file)
     logger.info('Service will be available at: http://%s:%s%s', host, port, server_config['path'])
-    uvicorn.run(app, host=host, port=port, log_level=log_level.lower())  # noqa: S104 (host comes from the PDL file)
+    # No access log: it records each request's URL, and a query string is request data (host comes from the PDL file)
+    uvicorn.run(app, host=host, port=port, log_level=log_level.lower(), access_log=False)  # noqa: S104
     return 0
 
 

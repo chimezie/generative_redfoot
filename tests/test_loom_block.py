@@ -20,17 +20,17 @@ _m = ["document_text"]
 
 [with_file]
 _ = "Notes: {notes}"
-notes = "file:prompts/notes.md"
+notes = "file:notes.md"
 
 [marked_file]
 _ = "Notes: {notes}"
 _m = ["notes"]
-notes = "file:prompts/notes.md"
+notes = "file:notes.md"
 
 [mixed]
 _ = "Bio: {bio1}\\nJob: {job_description}"
 _m = ["bio1", "job_description"]
-bio1 = "file:prompts/notes.md"
+bio1 = "file:notes.md"
 '''
 
 

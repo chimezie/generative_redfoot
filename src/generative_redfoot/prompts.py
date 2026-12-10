@@ -1,7 +1,8 @@
 '''Centralized WordLoom prompt loading.
 
 Loom files named by bare filename live in ``prompts/`` under the project root; file-inclusion is always enabled,
-with ``base_dir`` anchored at the project root (bare names) or at the loom's own directory (explicit paths).
+with ``base_dir`` anchored at the prompts directory (bare names) or at the loom's own directory (explicit paths), so
+a loom cannot pull in the rest of the project (a `.env` file, say).
 
 The text one load includes is capped in total at MAX_INCLUDED_BYTES (WordLoom itself caps each file), so a `dir:` or
 `glob:` inclusion cannot pull an unbounded amount of text into prompts.  The check runs once WordLoom has read the
@@ -43,8 +44,8 @@ def _resolve(loom_path) -> tuple[Path, Path]:
         abs_path = p.resolve()
         return abs_path, abs_path.parent
     # Bareness is decided from the original string: Path('./x.toml').parts == ('x.toml',) would look bare
-    if '/' not in s and os.sep not in s:  # bare filename -> prompts dir, inclusions anchored at project root
-        return (prompts_dir() / p).resolve(), project_root()
+    if '/' not in s and os.sep not in s:  # bare filename -> prompts dir, inclusions confined to it too
+        return (prompts_dir() / p).resolve(), prompts_dir()
     abs_path = p.resolve()  # relative with a directory component (incl. './x') -> cwd
     return abs_path, abs_path.parent
 

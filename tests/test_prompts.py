@@ -15,7 +15,7 @@ _ = "Literal {braces} stay"
 
 [with_file]
 _ = "Notes: {notes}"
-notes = "file:prompts/notes.md"
+notes = "file:notes.md"
 '''
 
 
@@ -33,7 +33,7 @@ def root(tmp_path, monkeypatch):
 def test_resolve_bare_filename_uses_prompts_dir(root):
     abs_path, base = prompts._resolve('a.loom.toml')
     assert abs_path == root / 'prompts' / 'a.loom.toml'
-    assert base == root
+    assert base == root / 'prompts'  # inclusions are confined to the prompts directory
 
 
 def test_resolve_absolute_path(root, tmp_path):
@@ -98,3 +98,25 @@ def test_edit_to_included_file_invalidates_cache(root):
     note.write_text('CHANGED')
     os.utime(note, ns=(1, note.stat().st_mtime_ns + 10_000_000))
     assert prompts.load('a.loom.toml', 'with_file').render() == 'Notes: CHANGED'
+
+
+def test_a_bare_loom_cannot_include_files_outside_the_prompts_directory(tmp_path, monkeypatch):
+    '''
+    A loom named by bare filename may include files from the prompts directory only: a file elsewhere in the project
+    root, here a `.env`, is refused.
+
+    Args:
+        tmp_path: pytest fixture; the project root, holding `.env` and `prompts/leak.loom.toml`.
+        monkeypatch: pytest fixture; points the project root at tmp_path.
+    '''
+    monkeypatch.setenv(prompts.ROOT_ENV, str(tmp_path))
+    monkeypatch.delenv(prompts.PROMPTS_DIR_ENV, raising=False)
+    (tmp_path / '.env').write_text('SECRET=1', encoding='utf-8')
+    (tmp_path / 'prompts').mkdir()
+    (tmp_path / 'prompts' / 'leak.loom.toml').write_text(
+        'lang = "en"\n\n[item]\n_ = "{env}"\n_m = ["env"]\nenv = "file:../.env"\n', encoding='utf-8'
+    )
+    prompts.clear_cache()
+
+    with pytest.raises(ValueError):  # noqa: PT011 (WordLoom's own message)
+        prompts.load('leak.loom.toml', 'item')

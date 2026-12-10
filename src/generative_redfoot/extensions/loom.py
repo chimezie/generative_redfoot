@@ -18,7 +18,7 @@ def contained_loom_path(program, loom_file) -> tuple[Path, Path | None]:
     '''
     The contained, resolved loom file and the base directory for its file inclusions.
 
-    A bare filename is looked up in the prompts directory and its inclusions resolve from the project root (as
+    A bare filename is looked up in the prompts directory and its inclusions resolve from that directory (as
     `prompts.load` does); any other path is resolved from the program's base_dir and its inclusions from the loom's
     directory.  Either way the loom must be inside base_dir or the prompts directory (see paths.py).
 
@@ -33,7 +33,7 @@ def contained_loom_path(program, loom_file) -> tuple[Path, Path | None]:
     requested = prompts.prompts_dir() / name if bare and name else name
     allow_any = getattr(program, 'allow_any_path', False)
     path = contained_path(requested, roots, allow_any=allow_any, what='loom file')
-    return path, prompts.project_root() if bare else None
+    return path, prompts.prompts_dir() if bare else None
 
 
 def load_item(program, loom_file, name: str):

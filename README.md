@@ -680,8 +680,9 @@ Either way, the loom file must be inside the PDL file's directory or the prompts
 Items whose text has `_m = ["marker", ..]` are templates: each marker is filled from the PDL context variable of the
 same name (for example the service's `request_body_marker`).  Items without markers are used verbatim, so literal
 braces are safe.  [File inclusion](https://github.com/OoriData/WordLoom/blob/main/implementation.md#extension-file-inclusion)
-is enabled: a metadata value such as `schema = "file:prompts/schema.json"` makes `{schema}` available to the item's
-text, with paths relative to the project root for bare-filename looms (or to the loom's directory otherwise).  A marker
+is enabled: a metadata value such as `schema = "file:schema.json"` makes `{schema}` available to the item's
+text, with paths relative to the prompts directory for bare-filename looms (or to the loom's directory otherwise), and
+inclusions cannot reach outside that directory.  A marker
 that is also an inclusion (`_m = ["schema"]` together with `schema = "file:..."`) is filled from the file, unless the
 context has a variable of that name, which wins.
 
@@ -981,6 +982,8 @@ the code it shows changes (the CLI, `ParseDispatcher`, `extension_api.py` or `ex
   `max_request_bytes` for large uploads, or `max_tokens` above 32768) in the `server` section.  More than 8 requests in
   flight now get 503 instead of waiting.
 - `${ ... }` expressions can no longer change context values in place (`value.append(...)`); build a new value instead.
+- File inclusion in a bare-filename loom is relative to the prompts directory, not the project root: write
+  `file:schema.json` instead of `file:prompts/schema.json`.  Files outside the prompts directory cannot be included.
 - `jinja2` 3.1.6 and `starlette` 1.3.1 are the minimum versions.
 
 ## Upgrading from 0.2

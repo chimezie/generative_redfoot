@@ -8,7 +8,9 @@ import asyncio
 
 import httpx
 import yaml
+from click.testing import CliRunner
 
+from generative_redfoot import cli
 from generative_redfoot.cli import build_app, make_dispatcher
 from generative_redfoot.generation import GenerationDefaults, InMemoryBackend
 
@@ -137,3 +139,24 @@ def test_framework_errors_are_problem_responses(tmp_path):
     for response in (missing, wrong_method):
         assert response.headers['content-type'].startswith('application/problem+json')
         assert set(response.json()) == {'type', 'title', 'status'}
+
+
+def test_the_cli_serves_without_an_access_log(tmp_path, monkeypatch):
+    '''
+    Starting a service turns uvicorn's access log off, since that log records each request's URL and query string.
+
+    Args:
+        tmp_path: pytest fixture; holds the PDL file and the service log.
+        monkeypatch: replaces the MLX backend and uvicorn.run with fakes.
+    '''
+    options = {}
+    monkeypatch.setattr(cli, 'MLXBackend', lambda **kwargs: InMemoryBackend(['ok']))
+    monkeypatch.setattr(cli.uvicorn, 'run', lambda app, **kwargs: options.update(kwargs))
+    server = {'host': '127.0.0.1', 'port': 8000, 'path': '/gen', 'request_body_marker': 'body',
+              'log_path': str(tmp_path / 'server.log')}
+    (tmp_path / 'program.pdl').write_text(yaml.safe_dump({'server': server, 'text': ['hi']}), encoding='utf-8')
+
+    result = CliRunner().invoke(cli.main, [str(tmp_path / 'program.pdl')])
+
+    assert result.exit_code == 0, result.output
+    assert options['access_log'] is False
