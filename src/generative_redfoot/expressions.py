@@ -11,12 +11,15 @@ to ever match.
 - Lists and dicts are evaluated recursively; every other type passes through untouched.
 
 Expressions run in Jinja's immutable sandbox: they may read context values (which can hold request data and model
-output) but not reach Python internals or change lists and dicts in place.
+output) but not reach Python internals or change lists and dicts in place.  No evaluation may produce more than
+MAX_RENDERED_CHARS characters (or items): the constructs that turn a small number into a large value (`*`, `%` and
+format widths, padding methods and filters) are checked before they run, and every result is checked after.
 '''
 
 import json
 import re
 from collections.abc import Mapping
+from functools import wraps
 
 from jinja2 import StrictUndefined, Undefined, UndefinedError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
@@ -24,10 +27,83 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment
 EXPR_START = '${'
 EXPR_END = '}'
 LEGACY_REFERENCE_PATTERN = re.compile(r'^\$(?P<variable>[^\s]+)\s*$')
+MAX_RENDERED_CHARS = 32_000_000  # the largest string (or list) one evaluation may build
+_WIDENING_METHODS = frozenset({'center', 'ljust', 'rjust', 'zfill', 'expandtabs', 'format', 'format_map'})
+_PERCENT_WIDTH = re.compile(r'%[-#0 +]*(\d+|\*)?(?:\.(\d+|\*))?')  # width and precision of %-format specs
+_FORMAT_FIELD_NUMBERS = re.compile(r'\{[^{}]*?(\d+)[^{}]*\}')  # numbers inside `str.format` fields, e.g. {:>99}
+
+
+class OutputTooLargeError(ValueError):
+    '''An expression would build a value larger than MAX_RENDERED_CHARS'''
+
+
+def _too_large(size) -> bool:
+    return isinstance(size, int) and not isinstance(size, bool) and size > MAX_RENDERED_CHARS
+
+
+def _refuse_large_numbers(*values, **named) -> None:
+    '''Refuse any whole number large enough to widen a value past the cap (used for widths and padding)'''
+    if any(_too_large(value) for value in (*values, *named.values())):
+        raise OutputTooLargeError(f'an expression may build at most {MAX_RENDERED_CHARS:,} characters')
+
+
+def _check_width_arguments(value, *args, **kwargs) -> None:
+    '''For filters whose arguments are widths (`center`, `indent`)'''
+    _refuse_large_numbers(*args, **kwargs)
+
+
+def _check_repetition(left, right) -> None:
+    '''`'a' * n` or `[x] * n`: the result's length is known before it is built'''
+    for sized, count in ((left, right), (right, left)):
+        if isinstance(sized, str | bytes | list | tuple) and isinstance(count, int) and not isinstance(count, bool):
+            if len(sized) * count > MAX_RENDERED_CHARS:
+                raise OutputTooLargeError(f'an expression may build at most {MAX_RENDERED_CHARS:,} characters')
+
+
+def _check_percent_format(template, args) -> None:
+    '''`'%0*d' % (n, 1)` or `'%99999999d' % 1`: widths written in the template or taken from the arguments'''
+    if not isinstance(template, str):
+        return
+    specs = _PERCENT_WIDTH.findall(template)
+    _refuse_large_numbers(*(int(part) for spec in specs for part in spec if part.isdigit()))
+    if any('*' in spec for spec in specs):
+        _refuse_large_numbers(*(args if isinstance(args, tuple) else (args,)))
+
+
+class _BoundedEnvironment(ImmutableSandboxedEnvironment):
+    '''The immutable sandbox, refusing operations that would build a value past MAX_RENDERED_CHARS'''
+
+    intercepted_binops = frozenset({'*', '%'})
+
+    def call_binop(self, context, operator, left, right):
+        if operator == '*':
+            _check_repetition(left, right)
+        else:
+            _check_percent_format(left, right)
+        return super().call_binop(context, operator, left, right)
+
+    def call(__self, __context, __obj, *args, **kwargs):  # noqa: N805 (Jinja's own signature)
+        owner, name = getattr(__obj, '__self__', None), getattr(__obj, '__name__', '')
+        if isinstance(owner, str) and name in _WIDENING_METHODS:
+            _refuse_large_numbers(*args, **kwargs)
+            if name.startswith('format'):  # widths written in the template itself: '{:>99999999}'.format(1)
+                _refuse_large_numbers(*(int(number) for number in _FORMAT_FIELD_NUMBERS.findall(owner)))
+        return super().call(__context, __obj, *args, **kwargs)
+
+
+def _bounded_filter(filter_function, check):
+    '''Wrap a Jinja filter so `check(value, *args, **kwargs)` runs first'''
+
+    @wraps(filter_function)
+    def bounded(value, *args, **kwargs):
+        check(value, *args, **kwargs)
+        return filter_function(value, *args, **kwargs)
+
+    return bounded
 
 # Only `${` and `}` delimit expressions. Block and comment delimiters are given absurd spellings so that `{%` and
 # `{#` in ordinary prompt text are treated as plain text instead of being parsed as Jinja constructs.
-_ENV = ImmutableSandboxedEnvironment(  # read-only: no `.append`, `.update`, ... on context values
+_ENV = _BoundedEnvironment(  # read-only: no `.append`, `.update`, ... on context values
     variable_start_string=EXPR_START,
     variable_end_string=EXPR_END,
     block_start_string='{%%%%%PDL%%%%%%%%%%',
@@ -37,6 +113,11 @@ _ENV = ImmutableSandboxedEnvironment(  # read-only: no `.append`, `.update`, ...
     undefined=StrictUndefined,
     keep_trailing_newline=True,
     autoescape=False,
+)
+for _name in ('center', 'indent'):
+    _ENV.filters[_name] = _bounded_filter(_ENV.filters[_name], _check_width_arguments)
+_ENV.filters['format'] = _bounded_filter(
+    _ENV.filters['format'], lambda value, *args, **_: _check_percent_format(value, args)
 )
 
 
@@ -70,8 +151,11 @@ def _evaluate_string(value: str, scope: Mapping):
             )
             if isinstance(result, Undefined):
                 raise UndefinedError(str(result))
-            return result
-        return _ENV.from_string(value).render(jinja_scope)
+        else:
+            result = _ENV.from_string(value).render(jinja_scope)
+        if isinstance(result, str | bytes | list | tuple | dict) and len(result) > MAX_RENDERED_CHARS:
+            raise OutputTooLargeError(f'an expression may build at most {MAX_RENDERED_CHARS:,} characters')
+        return result
     except Exception as exc:  # any failure here is the author's expression; Exception excludes KeyboardInterrupt
         raise ValueError(f'Error evaluating expression {value!r}: {type(exc).__name__}: {exc}') from exc
 

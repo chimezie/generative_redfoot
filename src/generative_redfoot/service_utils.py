@@ -5,6 +5,9 @@ A problem response names nothing from the request or the exception message, only
 record carries with the exception type and stack frames, so an operator can find the failure without the response (or
 the log) exposing request data.  Errors the framework raises itself (a malformed form, an unknown path or method) are
 answered the same way, with the standard title for their status and no detail.
+
+`BodySizeLimit` is the ASGI middleware that enforces a service's `max_request_bytes` (limits.py) on the bytes actually
+received, so a chunked body with no Content-Length is capped too.
 '''
 
 import traceback
@@ -16,6 +19,10 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 PROBLEM_JSON = 'application/problem+json'
+
+
+class RequestTooLarge(Exception):  # noqa: N818 (an ASGI signal, caught by BodySizeLimit)
+    '''Raised from the wrapped `receive` once a body passes the limit'''
 
 
 class ClientInputError(ValueError):
@@ -66,3 +73,45 @@ def problem_response(logger, incident, exc: Exception, status=500) -> JSONRespon
     frames = ''.join(traceback.format_list(traceback.extract_tb(exc.__traceback__)))
     logger.error('Request %s failed: %s\n%s', incident, type(exc).__qualname__, frames)
     return problem(status, incident=incident)
+
+
+class BodySizeLimit:
+    '''
+    ASGI middleware answering 413 for a request body larger than `max_bytes`, declared or streamed.
+
+    Args:
+        app: the ASGI app to wrap
+        max_bytes: the largest body accepted
+    '''
+
+    def __init__(self, app, max_bytes: int):
+        self.app, self.max_bytes = app, max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            return await self.app(scope, receive, send)
+        declared = dict(scope.get('headers') or []).get(b'content-length', b'')
+        if declared.isdigit() and int(declared) > self.max_bytes:  # refuse before reading anything
+            return await problem(413)(scope, receive, send)
+        received = 0
+        response_started = False
+
+        async def counting_receive():
+            nonlocal received
+            message = await receive()
+            if message['type'] == 'http.request':
+                received += len(message.get('body', b''))
+                if received > self.max_bytes:
+                    raise RequestTooLarge
+            return message
+
+        async def watching_send(message):
+            nonlocal response_started
+            response_started = response_started or message['type'] == 'http.response.start'
+            await send(message)
+
+        try:
+            await self.app(scope, counting_receive, watching_send)
+        except RequestTooLarge:
+            if not response_started:
+                await problem(413)(scope, receive, send)

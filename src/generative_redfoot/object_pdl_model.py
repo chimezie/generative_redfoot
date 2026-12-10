@@ -189,6 +189,10 @@ class PDLObject(ABC):
         if not getattr(self.program, 'quiet', False):
             print(*args, **kwargs)
 
+    def _budget(self):
+        '''The running request's RequestBudget (limits.py), or None outside a service'''
+        return getattr(self.program, 'budget', None)
+
     def _open_path(self, path, what: str) -> Path:
         '''The resolved path of a file this block may open: inside the program's base_dir (see paths.py)'''
         program = self.program
@@ -597,6 +601,7 @@ class PDLRepeat(PDLObject, PDLStructuredBlock):
             raise ValueError(f'repeat maxIterations must be an integer, got {max_iterations!r}')
         results = []
         index = 0
+        budget = self._budget()
         while True:
             if max_iterations is not None and index >= max_iterations:
                 break
@@ -611,6 +616,8 @@ class PDLRepeat(PDLObject, PDLStructuredBlock):
             if for_items:
                 for name, values in for_items.items():
                     context[name] = values[index]
+            if budget is not None:
+                budget.count_iteration()  # one total for every loop in the request, however each one stops
             results.append(self.body.execute(context, verbose=verbose))
             index += 1
             if self.until is not None and self._condition('until', self.until, context):
@@ -730,7 +737,9 @@ class PDFRead(PDLObject, PDLStructuredBlock):
             if verbose:
                 logger.debug('Reading PDF content (%s) from bytes in the context', self.read_mode)
             file_bytes = self._pdf_bytes(source)
-        content = extract_pdf_text(file_bytes, via_ocr)
+        budget = self._budget()
+        page_cap = {'max_pages': budget.limits.max_pdf_pages} if budget is not None else {}
+        content = extract_pdf_text(file_bytes, via_ocr, **page_cap)
         self._handle_execution_contribution(content, context)
         return content
 
@@ -924,6 +933,7 @@ class PDLProgram(PDLObject, PDLStructuredBlock):
         self.base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
         self.allow_any_path = allow_any_path  # the operator's opt-out from file containment (paths.py)
         self.quiet = False  # set for service requests: blocks print nothing (see PDLObject._say)
+        self.budget = None  # set for service requests: the request's limits.RequestBudget
 
         self.text = PDLText(pdl, self)
         self.cache = pdl.get('cache')

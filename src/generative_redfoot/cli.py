@@ -16,6 +16,7 @@ import tempfile
 import time
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from uuid import uuid4
@@ -29,6 +30,7 @@ from fastapi.responses import Response
 from generative_redfoot.extensions.loom import WorldLoomRead
 from generative_redfoot.extensions.mlx import CachePrep, MLXAPSModel, MLXModelEvaluation
 from generative_redfoot.generation import GenerationDefaults, MLXBackend
+from generative_redfoot.limits import DeadlineExceededError, Limits, RequestBudget
 from generative_redfoot.object_pdl_model import (
     ParseDispatcher,
     PDFRead,
@@ -39,7 +41,13 @@ from generative_redfoot.object_pdl_model import (
     validate_block_keys,
 )
 from generative_redfoot.pdf_text import MissingDependencyError
-from generative_redfoot.service_utils import ClientInputError, install_problem_handlers, problem, problem_response
+from generative_redfoot.service_utils import (
+    BodySizeLimit,
+    ClientInputError,
+    install_problem_handlers,
+    problem,
+    problem_response,
+)
 
 
 def make_dispatcher() -> ParseDispatcher:
@@ -199,17 +207,24 @@ def build_app(
         verbose: accepted for compatibility; it no longer changes how requests run
         logger: the service logger (see `configure_service_logging`)
         base_dir: the directory the program may open files from
+
+    Raises:
+        ValueError: a limit in the `server` section is not a positive number (see limits.py)
     '''
     server_config = program_yaml['server']
     request_body_marker = server_config['request_body_marker']
     expected_content_type = server_config.get('content_type')
     logger = logger or logging.getLogger(f'{__name__}.generative_redfoot_service')
     base_context = base_context or {}
+    limits = Limits.from_server(server_config)
+    defaults = replace(defaults, max_tokens_ceiling=limits.max_tokens)  # a request cannot raise max_tokens past it
+    in_flight = 0  # requests being handled; one event loop, so a plain counter is enough
     generation_lock = asyncio.Lock()  # MLX generation runs one request at a time
     # One fixed worker thread: MLX streams are thread-local, so all model work for every request stays on it
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='redfoot-generation')
     app = FastAPI()
     install_problem_handlers(app)  # framework errors (bad form, unknown path) are problem+json too
+    app.add_middleware(BodySizeLimit, max_bytes=limits.max_request_bytes)  # 413, however the body is sent
 
     @app.post(server_config['path'])
     async def process_request(request: Request) -> Response:
@@ -219,8 +234,21 @@ def build_app(
         Errors are problem+json: 400 for bad request data, 415 for an unexpected content type and 500 for any
         failure running the program.
         '''
-        start_time = time.time()
+        nonlocal in_flight
         request_id = uuid4()  # unique identifier for log correlation
+        if in_flight >= limits.max_concurrent_requests:  # refuse at once rather than queue without bound
+            logger.warning('Request %s: refused, %d requests already in flight', request_id, in_flight)
+            return problem(503, incident=request_id)
+        in_flight += 1
+        try:
+            return await handle(request, request_id)
+        finally:
+            in_flight -= 1
+
+    async def handle(request: Request, request_id) -> Response:
+        '''Run one admitted request (see process_request)'''
+        start_time = time.time()
+        budget = RequestBudget(limits)  # the deadline counts from here
         content_type = request.headers.get('content-type', '')
         form_data = {}
         # Only the kind of body is logged: header values (content-type parameters too) are request data
@@ -279,12 +307,15 @@ def build_app(
             )
             request_program.allow_stdin_read = False  # request data must never make the service wait for input
             request_program.quiet = True  # blocks print nothing: prompts and completions are request data
+            request_program.budget = budget
             operator_names = [name for name in initial_context if name not in form_data]  # never a request's names
             logger.debug('Request %s: operator variable names: %s', request_id, operator_names)
             logger.debug('Request %s: named K/V caches: %s', request_id, cache_lookup)
             # Model work is blocking; run it off the event loop (one request at a time, in a single worker thread).
             # Never verbose: a verbose backend prints the prompt and every generated token
-            async with generation_lock:
+            # On timeout the client gets a 504 at once; the program, still running in the worker thread, starts no
+            # further model calls or iterations (its budget's deadline has passed)
+            async with asyncio.timeout(limits.request_timeout_seconds), generation_lock:
                 loop = asyncio.get_running_loop()
                 await loop.run_in_executor(executor, partial(request_program.execute, verbose=False))
             logger.info('Request %s: completed in %.1f seconds', request_id, time.time() - start_time)
@@ -293,6 +324,8 @@ def build_app(
             if not messages or messages[-1]['role'] != 'assistant':
                 raise RuntimeError('PDL program did not end with an assistant message')
             return Response(str(messages[-1]['content']), media_type='text/plain')
+        except (TimeoutError, DeadlineExceededError) as e:
+            return problem_response(logger, request_id, e, status=504)
         except ClientInputError as e:
             return problem_response(logger, request_id, e, status=400)
         except Exception as e:  # noqa: BLE001
@@ -415,9 +448,13 @@ def main(
     logger, log_level = configure_service_logging(server_config)
     if variables:
         logger.debug('Operator variables (names only): %s', [name for name, _ in variables])
-    app = build_app(
-        program_yaml, dispatcher, backend, defaults, cache_lookup, dict(variables), verbose, logger, base_dir=base_dir
-    )
+    try:
+        app = build_app(
+            program_yaml, dispatcher, backend, defaults, cache_lookup, dict(variables), verbose, logger,
+            base_dir=base_dir,
+        )
+    except ValueError as e:  # an invalid limit: refuse to start rather than run unbounded
+        raise click.ClickException(f'{pdl_file}: {e}') from e
     host, port = server_config['host'], int(server_config['port'])
     logger.info('Starting generative redfoot service with config: %s', pdl_file)
     logger.info('Service will be available at: http://%s:%s%s', host, port, server_config['path'])

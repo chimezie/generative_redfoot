@@ -226,6 +226,8 @@ class MLXModelEvaluationBase(PDLModel):
         return model, tokenizer, ctx
 
     def generate(self, messages: list[dict], verbose: bool = False, parameters: dict | None = None) -> str:
+        if (budget := self._budget()) is not None:
+            budget.check_deadline()  # a request past its deadline starts no further model calls
         backend = self.program.backend
         parameters = self.parameters if parameters is None else parameters
         model, tokenizer, ctx = self._load(verbose, parameters)
@@ -337,6 +339,8 @@ class MLXModelEvaluation(MLXModelEvaluationBase):
         Alpha-One reasoning via alpha_one_mlx. Carried over from the previous implementation; revisiting it against
         current alpha_one_mlx / mlx-lm is deferred (it is a separate effort), so it is unverified.
         '''
+        if (budget := self._budget()) is not None:
+            budget.check_deadline()
         try:
             from alpha_one_mlx.models import (  # noqa: PLC0415
                 average_thinking_tokens,

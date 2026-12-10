@@ -2,6 +2,10 @@
 
 Loom files named by bare filename live in ``prompts/`` under the project root; file-inclusion is always enabled,
 with ``base_dir`` anchored at the project root (bare names) or at the loom's own directory (explicit paths).
+
+The text one load includes is capped in total at MAX_INCLUDED_BYTES (WordLoom itself caps each file), so a `dir:` or
+`glob:` inclusion cannot pull an unbounded amount of text into prompts.  The check runs once WordLoom has read the
+files, so it bounds what is kept, cached and sent to a model rather than what is read.
 '''
 
 import logging
@@ -14,6 +18,7 @@ import wordloom
 PROMPTS_DIR_ENV = 'GENERATIVE_REDFOOT_PROMPTS_DIR'
 ROOT_ENV = 'GENERATIVE_REDFOOT_ROOT'
 DEFAULT_DIRNAME = 'prompts'
+MAX_INCLUDED_BYTES = 16 * 1024 * 1024  # total included text per load (UTF-8 bytes)
 MAX_SIGNATURE_FILES = 500  # cap the cache-key walk: a huge directory must not stat every file on every load
 
 logger = logging.getLogger(__name__)
@@ -46,7 +51,19 @@ def _resolve(loom_path) -> tuple[Path, Path]:
 
 @lru_cache(maxsize=16)
 def _cached_load(path_str: str, signature: tuple, base_dir_str: str) -> dict:  # signature only keys the cache
-    return wordloom.load(Path(path_str), lang='en', features={'file-inclusion'}, base_dir=Path(base_dir_str))
+    items = wordloom.load(Path(path_str), lang='en', features={'file-inclusion'}, base_dir=Path(base_dir_str))
+    _check_included_size(items)
+    return items
+
+
+def _check_included_size(items: dict) -> None:
+    '''Raise ValueError when the files a load included add up to more than MAX_INCLUDED_BYTES'''
+    unique = {id(item): item for item in items.values()}.values()  # items are indexed by name and by text
+    total = sum(
+        len(str(text).encode('utf-8')) for item in unique for text in getattr(item, 'file_bindings', {}).values()
+    )
+    if total > MAX_INCLUDED_BYTES:
+        raise ValueError(f'a WordLoom load may include at most {MAX_INCLUDED_BYTES:,} bytes of files')
 
 
 def _skip_directory(name: str) -> bool:

@@ -35,6 +35,12 @@ class GenerationDefaults:
     repetition_penalty: float = 0.0
     max_tokens: int = 800
     trust_remote_code: bool = False
+    max_tokens_ceiling: int | None = None  # a service's `max_tokens` limit: larger requested values are clamped
+
+
+def _clamp(value: int, ceiling: int | None) -> int:
+    '''`value`, lowered to `ceiling` when there is one'''
+    return value if ceiling is None else min(value, ceiling)
 
 
 def resolve_sampling(parameters: dict, defaults: GenerationDefaults) -> dict:
@@ -46,7 +52,7 @@ def resolve_sampling(parameters: dict, defaults: GenerationDefaults) -> dict:
         'top_k': max(int(get('top_k', defaults.top_k)), 0),  # mlx-lm uses 0 (not -1) for 'disabled'
         'min_p': float(get('min_p', defaults.min_p)),
         'repetition_penalty': float(get('repetition_penalty', defaults.repetition_penalty)),
-        'max_tokens': int(get('max_tokens', defaults.max_tokens)),
+        'max_tokens': _clamp(int(get('max_tokens', defaults.max_tokens)), defaults.max_tokens_ceiling),
         'enable_thinking': get('enable_thinking'),  # None -> let the tokenizer wrapper decide
     }
 
