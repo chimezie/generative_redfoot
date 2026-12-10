@@ -4,13 +4,13 @@ import json
 import re
 
 import pytest
+from test_examples import load_plugin
 
 from generative_redfoot.cli import make_dispatcher
 from generative_redfoot.editor import specs
 from generative_redfoot.extension_api import PDLBlock
 from generative_redfoot.extensions.mlx import MLXModelEvaluation
 from generative_redfoot.object_pdl_model import COMMON_KEYS
-from tests.test_examples import load_plugin
 
 
 def catalog_with(*classes):

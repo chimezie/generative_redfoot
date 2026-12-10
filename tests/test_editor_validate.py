@@ -1,11 +1,11 @@
 '''Validation uses the interpreter's parser and points at the block that is wrong.'''
 
 import pytest
+from editor_helpers import program_of
+from test_editor_convert import SOURCES, critique_dispatcher
 
 from generative_redfoot.cli import make_dispatcher
 from generative_redfoot.editor.validate import check
-from tests.editor_helpers import program_of
-from tests.test_editor_convert import SOURCES, critique_dispatcher
 
 
 def issues(source):

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from editor_helpers import block, literal, workspace
 
 from generative_redfoot import object_pdl_model
 from generative_redfoot.cli import make_dispatcher
@@ -15,7 +16,6 @@ from generative_redfoot.editor.convert import (
     workspace_to_yaml,
     yaml_to_workspace,
 )
-from tests.editor_helpers import block, literal, workspace
 
 TESTS = Path(__file__).parent
 SOURCES = {
@@ -126,7 +126,7 @@ def test_multiline_strings_are_written_as_literal_blocks():
 
 
 def critique_dispatcher():
-    from tests.test_examples import load_plugin  # noqa: PLC0415
+    from test_examples import load_plugin  # noqa: PLC0415
 
     dispatcher = make_dispatcher()
     dispatcher.register(load_plugin().SelfCritiqueModel)
