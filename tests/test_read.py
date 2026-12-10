@@ -1,4 +1,8 @@
-'''`read` file paths, stdin prompts and multiline input (Stage 3).'''
+'''
+`read` blocks: how file paths are resolved (against the PDL file's directory, or as given for the legacy `{ $name }`
+form), when standard input is prompted for, and multiline input. Paths used here stay inside `base_dir`; reads outside
+it are covered in test_security_issue5.py (H1).
+'''
 
 import asyncio
 import io
@@ -90,20 +94,24 @@ text:
     assert str(tmp_path / 'missing.txt') in str(excinfo.value)
 
 
-def test_legacy_read_reference_keeps_its_given_path(tmp_path, monkeypatch):
-    cwd = tmp_path / 'cwd'
-    cwd.mkdir()
-    (cwd / 'note.txt').write_text('cwd text', encoding='utf-8')
-    base = tmp_path / 'base'
-    base.mkdir()
-    (base / 'note.txt').write_text('base text', encoding='utf-8')
-    monkeypatch.chdir(cwd)
+def test_legacy_read_reference_reads_the_given_path(tmp_path, monkeypatch):
+    '''
+    The legacy `{ $name }` form reads the path held by the variable. cwd and base_dir coincide, so the test holds
+    whichever of the two a relative path resolves from.
+
+    Args:
+        tmp_path: pytest fixture; used as both cwd and base_dir.
+        monkeypatch: pytest fixture, used to change directory.
+    '''
+    # cwd and base_dir coincide: whichever a relative path resolves from, it must stay inside base_dir
+    (tmp_path / 'note.txt').write_text('legacy text', encoding='utf-8')
+    monkeypatch.chdir(tmp_path)
     pdl = '''
 description: t
 text:
 - read: { $name }
 '''
-    assert program_from(pdl, ctx={'name': 'note.txt'}, base_dir=base).execute() == 'cwd text'
+    assert program_from(pdl, ctx={'name': 'note.txt'}, base_dir=tmp_path).execute() == 'legacy text'
 
 
 def test_service_program_receives_base_dir(tmp_path):

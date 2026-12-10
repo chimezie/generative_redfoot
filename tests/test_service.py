@@ -1,3 +1,9 @@
+'''
+The FastAPI service end to end: a PDL program with a `server` section is built with `build_app` and driven in-process
+through httpx, with an InMemoryBackend standing in for the model. Covers request binding (raw and multipart bodies),
+content-type checks and program failures. What a failure may reveal is covered in test_security_issue5.py (H3).
+'''
+
 import asyncio
 
 import httpx
@@ -15,6 +21,14 @@ _m = ["document_text"]
 
 
 def make_client(tmp_path, body_program=None, backend=None):
+    '''
+    An in-process client for a small service, with the backend it uses.
+
+    Args:
+        tmp_path: where the loom is written; also the program's `base_dir`, so reads of it are contained.
+        body_program: PDL text to serve instead of the default summarizing program.
+        backend: generation backend; by default one that answers 'the summary'.
+    '''
     loom = tmp_path / 'svc.loom.toml'
     loom.write_text(LOOM)
     pdl = body_program or f'''
@@ -33,7 +47,7 @@ text:
 - model: some/model
 '''
     backend = backend or InMemoryBackend(['the summary'])
-    app = build_app(yaml.safe_load(pdl), make_dispatcher(), backend, GenerationDefaults(), {})
+    app = build_app(yaml.safe_load(pdl), make_dispatcher(), backend, GenerationDefaults(), {}, base_dir=tmp_path)
     # Callers inject the transport, so the app runs in-process with no server or sockets
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test'), backend
 
@@ -72,6 +86,12 @@ def test_multipart_file_field_is_bound(tmp_path):
 
 
 def test_program_error_is_500(tmp_path):
+    '''
+    A program that fails (a model call with no context) yields a 500. The reason is not asserted in the body on purpose.
+
+    Args:
+        tmp_path: pytest fixture; a fresh directory for this test.
+    '''
     pdl = '''
 server: {host: 127.0.0.1, port: 1, request_body_marker: document_text, path: /gen}
 description: svc
@@ -85,4 +105,4 @@ text:
             return await client.post('/gen', content=b'abc')
 
     response = asyncio.run(go())
-    assert response.status_code == 500 and 'No context' in response.text
+    assert response.status_code == 500  # the reason stays server-side (test_security_issue5.py, H3)

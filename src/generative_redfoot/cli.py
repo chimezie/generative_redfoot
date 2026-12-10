@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
+from uuid import uuid4
 
 import click
 import uvicorn
@@ -38,6 +39,7 @@ from generative_redfoot.object_pdl_model import (
     validate_block_keys,
 )
 from generative_redfoot.pdf_text import MissingDependencyError
+from generative_redfoot.service_utils import ClientInputError, problem_response
 
 
 def make_dispatcher() -> ParseDispatcher:
@@ -112,9 +114,14 @@ def make_program(
     cache_lookup: dict,
     initial_context: dict | None = None,
     base_dir=None,
+    allow_any_path=False
 ) -> PDLProgram:
     '''Instantiate a PDL program with the runtime wiring its MLX blocks need'''
-    program = PDLProgram(program_yaml, dispatcher=dispatcher, initial_context=initial_context, base_dir=base_dir)
+    program = PDLProgram(program_yaml,
+                         dispatcher=dispatcher,
+                         initial_context=initial_context,
+                         base_dir=base_dir,
+                         allow_any_path=allow_any_path)
     program.backend, program.defaults, program.cache_lookup = backend, defaults, cache_lookup
     return program
 
@@ -153,7 +160,6 @@ def prepare_caches(program: PDLProgram, ctx: dict, verbose: bool) -> dict:
     cache_text.execute(ctx, verbose=verbose)
     return program.cache_lookup
 
-
 def build_app(
     program_yaml: dict,
     dispatcher,
@@ -184,7 +190,7 @@ def build_app(
         Raises 415 for an unexpected content type and 500 for errors executing the program.
         '''
         start_time = time.time()
-        request_id = id(request)  # unique identifier for log correlation
+        request_id = uuid4()  # unique identifier for log correlation
         content_type = request.headers.get('content-type', '')
         form_data = {}
         logger.info(f'Request {request_id}: Received request with content type {content_type}')
@@ -194,7 +200,8 @@ def build_app(
                     try:
                         file_content = await value.read()
                     except Exception as e:  # noqa: BLE001
-                        logger.warning(f'Request {request_id}: Error reading file upload {key}: {e}')
+                        logger.warning(f'Request {request_id}: Error reading file upload: {e}')
+
                         form_data[key] = str(value)
                         continue
                     if 'pdf' in (getattr(value, 'content_type', '') or '').lower():
@@ -237,7 +244,7 @@ def build_app(
             request_body_marker: body_content,
         }
         logger.debug(
-            f'Request {request_id}: Form data: { ({k: v for k, v in form_data.items() if isinstance(v, str)}) }'
+            f'Request {request_id}: Form data: { {v for k, v in form_data.items() if isinstance(v, str)} }'
         )
         logger.info(f'Request {request_id}: Started processing document of length {len(body_content):,} characters')
         try:
@@ -245,25 +252,24 @@ def build_app(
                 program_yaml, dispatcher, backend, defaults, cache_lookup, initial_context, base_dir=base_dir
             )
             request_program.allow_stdin_read = False  # request data must never make the service wait for input
-            logger.debug(f'Request {request_id}: Initial context variable names: {list(initial_context)}')
+            var_names = [v for v in list(initial_context) if v not in form_data] # exclude form names
+            logger.debug(f'Request {request_id}: Initial context variable names: {var_names}')
             logger.debug(f'Request {request_id}: Named K/V caches (& corresponding cache file): {cache_lookup}')
             # Model work is blocking; run it off the event loop (one request at a time, in a single worker thread)
             async with generation_lock:
                 loop = asyncio.get_running_loop()
                 await loop.run_in_executor(executor, partial(request_program.execute, verbose=verbose))
-        except Exception as e:
-            logger.error(f'Request {request_id}: Error loading or executing PDL program: {e}')
-            logger.exception(f'Request {request_id}: Full traceback for PDL program error:')
-            raise HTTPException(status_code=500, detail=f'Error loading or executing PDL program: {e}') from e
-        logger.info(f'Request {request_id}: Completed in {time.time() - start_time:.1f} seconds')
+            logger.info(f'Request {request_id}: Completed in {time.time() - start_time:.1f} seconds')
 
-        messages = request_program.evaluation_environment.get('_') or []
-        if not messages or messages[-1]['role'] != 'assistant':
-            raise HTTPException(status_code=500, detail='PDL program did not end with an assistant message')
-        return Response(str(messages[-1]['content']), media_type='text/plain')
-
+            messages = request_program.evaluation_environment.get('_') or []
+            if not messages or messages[-1]['role'] != 'assistant':
+                raise HTTPException(status_code=500, detail='PDL program did not end with an assistant message')
+            return Response(str(messages[-1]['content']), media_type='text/plain')
+        except ClientInputError as e:
+            return problem_response(logger, request_id, e, status=400, title='Bad Request')
+        except Exception as e:  # noqa: BLE001
+            return problem_response(logger, request_id, e)
     return app
-
 
 def configure_service_logging(server_config: dict) -> tuple[logging.Logger, str]:
     log_level = str(server_config.get('log_level', 'debug')).upper()

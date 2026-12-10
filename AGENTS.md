@@ -55,13 +55,13 @@ Loom files named by bare filename resolve to `<root>/prompts/` (root = `$GENERAT
 Use ruff and the conventions described in `pyproject.toml`
 
 Additional context for coding tools & agents
-
+- Document as many functions, classes, data structures, and modules that are not self-explanatory as possible.  The top of every module should have a docstring that tells a narrative of the purpose of the module and methods/functions should document their arguments.
+  - Use a decent amount of comments
+    - not *too* many, just enough that anybody familiar with the code can use them as a reference point. Not meant to teach somebody new every intricacy of the code, just help keep the savvy reader oriented.
+  - if it saves a line, put a comment after a line rather than above it
+    - use the standard two spaces before the comment character, eg. `CODE # COMMENT`
 - Python 3.12+ code, unless otherwise specified
 - Python code uses single outer quotes, including triple single quotes for e.g. docstrings
-- Use a decent amount of comments
-  - not *too* many, just enough that anybody familiar with the code can use them as a reference point. Not meant to teach somebody new every intricacy of the code, just help keep the savvy reader oriented.
-- if it saves a line, put a comment after a line rather than above it
-  - use the standard two spaces before the comment character, eg. `CODE # COMMENT`
 - Try to stick to 120 characters per line
   - if one of those comments would break this guideline, just put that comment above the line instead, as is standard convention
 - If there is a pyproject.toml in place, use it as a reference for coding convention, builds, installs, etc. The basic packaging and dev preference, including if you have to supply your own pyproject.toml, is as follows:
