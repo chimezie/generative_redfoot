@@ -2,9 +2,9 @@
 Security tests for the places where loading something can execute code or pull in more than intended.
 
 Only the operator and the program author may choose modules, models, templates or files; request data fills declared
-slots (docs/security_hardening.md). The conditions covered are the expression sandbox (no escapes, no mutation of
-context values), minimum versions of security-relevant dependencies, safe YAML loading, who chooses the model and
-whether its code is trusted, and WordLoom inclusions (confined to the loom's directory and bounded in total size).
+slots. The conditions covered are the expression sandbox (no escapes, no mutation of context values), minimum versions
+of security-relevant dependencies, safe YAML loading, who chooses the model and whether its code is trusted, and
+WordLoom inclusions (confined to the loom's directory and bounded in total size).
 
 Test names ending in `_control` check behaviour that restrictions must not break, or a protection that must be kept.
 

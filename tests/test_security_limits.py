@@ -4,7 +4,7 @@ Tests for resource limits in service mode (CWE-770; OWASP LLM10 "unbounded consu
 A request must not be able to consume unbounded resources: body size, loop iterations, generated tokens, expression
 output, PDF pages, wall-clock time and concurrent work all have a finite default cap that a request cannot raise and
 that the operator can configure in the PDL `server` section. The option names, and the bounds the defaults must stay
-below, are in security_contract.py. The design rationale is in docs/security_hardening.md.
+below, are in security_contract.py.
 
 Test names ending in `_control` check behaviour that the limits must not break.
 

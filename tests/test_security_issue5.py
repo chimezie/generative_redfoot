@@ -3,9 +3,8 @@ Tests for the High (security / privacy) findings of https://github.com/chimezie/
 
 All three concern one situation: a value with no authority (request field, model output, or an exception message
 carrying either) reaching a sink that uses the program's authority. Tests assert observable behaviour only (response,
-stdout, log records, exceptions); the option names they rely on are in security_contract.py. The design rationale is in
-docs/security_hardening.md. Related: test_security_limits.py (resource caps) and test_security_loaders.py (loading as
-code execution).
+stdout, log records, exceptions); the option names they rely on are in security_contract.py. Related:
+test_security_limits.py (resource caps) and test_security_loaders.py (loading as code execution).
 
 Test names ending in `_control` check behaviour that restrictions must not break, or a protection that must be kept.
 

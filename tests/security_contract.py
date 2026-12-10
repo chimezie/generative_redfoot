@@ -3,7 +3,7 @@ Names and bounds the security tests rely on for security options.
 
 Most security tests assert only observable behaviour. An opt-out or a limit cannot be exercised without naming it,
 though, so every such name lives in this one module. The `..._BELOW` values are not recommended defaults; they are the
-loosest default each test accepts. See docs/security_hardening.md for the design.
+loosest default each test accepts.
 '''
 
 # Containment is on by default everywhere. These loosen it for a trusted, local run; a service refuses to start with it

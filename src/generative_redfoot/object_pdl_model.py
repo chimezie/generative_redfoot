@@ -27,18 +27,16 @@ in how generative AI actions and capabilities can be composed and orchestrated.
 import difflib
 import logging
 import sys
-import os
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
-from uuid import uuid4
 from typing import Any
 
 from fastapi import UploadFile
 
 from generative_redfoot.expressions import evaluate, resolve_variable_reference, stringify
+from generative_redfoot.paths import contained_path
 from generative_redfoot.pdf_text import extract_pdf_text
-from generative_redfoot.service_utils import ClientInputError
 
 
 def pretty_print_list(my_list, sep=', ', and_char=', & '):
@@ -159,37 +157,8 @@ text:
   - text: bar
 '''
 
-class PDLSecurePathResolver(ABC):
-    def _validate_and_resolve(self, path) -> Path:
-        '''Return a resolved path inside the program's base_dir, or raise without echoing paths.'''
-        if not isinstance(path, str | os.PathLike) or not path:
-            raise ValueError('read got an empty/invalid path')
-        if '\x00' in os.fspath(path):
-            raise ClientInputError('read got an empty/invalid path')
 
-        root = self.program.base_dir.resolve()  # resolve the root too, so a symlinked base still matches
-        candidate = Path(path)
-        if not candidate.is_absolute():
-            candidate = root / candidate
-
-        try:
-            resolved = candidate.resolve(strict=True)  # follows links; fails closed on dangling/loop
-        except (OSError, RuntimeError):
-            # Distinguish "outside" (path-free) from "missing inside" (CLI still names the file)
-            fallback = candidate.resolve(strict=False)
-            if not fallback.is_relative_to(root):
-                raise ValueError('read path is outside the program directory') from None
-            raise FileNotFoundError(f'File not found: {fallback}') from None
-
-        if not resolved.is_relative_to(root):
-            if self.program.allow_any_path:
-                logging.warning('Allowing path outide of base as specified')
-            else:
-                raise ValueError('read path is outside the program directory')
-
-        return resolved
-
-class PDLObject(PDLSecurePathResolver):
+class PDLObject(ABC):
     '''
     Abstract base class that implements the foundation for the Contextual State Management design pattern.
     All PDL objects inherit from this class and participate in maintaining and updating the conversational
@@ -212,6 +181,12 @@ class PDLObject(PDLSecurePathResolver):
             Any: The result of executing this PDL block
         '''
         pass
+
+    def _open_path(self, path, what: str) -> Path:
+        '''The resolved path of a file this block may open: inside the program's base_dir (see paths.py)'''
+        program = self.program
+        allow_any = getattr(program, 'allow_any_path', False)  # stand-in programs in tests have no opt-out
+        return contained_path(path, [program.base_dir], allow_any=allow_any, what=what)
 
 
 class TextCollator(PDLObject):
@@ -517,11 +492,11 @@ class PDLRead(PDLObject, PDLStructuredBlock):
 
     def _read_file(self, read_from) -> str:
         '''Read a file named in the PDL file, refusing anything outside the program's base_dir'''
-        path = self._validate_and_resolve(read_from)
+        path = self._open_path(read_from, 'read file')
         try:
             return path.read_text(encoding='utf-8')
-        except FileNotFoundError:
-            raise FileNotFoundError(f'File not found: {path}') from None
+        except FileNotFoundError:  # removed between the check and the read
+            raise FileNotFoundError(f'read file does not exist: {path}') from None
 
 class PDLRepeat(PDLObject, PDLStructuredBlock):
     '''
@@ -746,7 +721,7 @@ class PDFRead(PDLObject, PDLStructuredBlock):
         if self.read_mode in ['PDF_filename_ocr', 'PDF_filename_txt']:
             if verbose:
                 logging.debug(f'Reading PDF content ({self.read_mode}) from filename (in context or given)')
-            path = self._validate_and_resolve(source)  # raises before extraction
+            path = self._open_path(source, 'PDF file')  # raises before extraction
             file_bytes = path.read_bytes()
         else:
             if verbose:
@@ -944,9 +919,7 @@ class PDLProgram(PDLObject, PDLStructuredBlock):
             self.dispatcher = dispatcher
         # Relative paths written in the PDL file resolve from here; the CLI passes the PDL file's directory
         self.base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
-
-        #Override to path resolution
-        self.allow_any_path = allow_any_path
+        self.allow_any_path = allow_any_path  # the operator's opt-out from file containment (paths.py)
 
         self.text = PDLText(pdl, self)
         self.cache = pdl.get('cache')

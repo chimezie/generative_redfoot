@@ -4,6 +4,9 @@ The supported extension-author surface for Generative Redfoot.
 Extension authors can import the block bases, the dispatcher and registry helpers, the model block, the WordLoom
 helpers and the in-memory backend from here. `run_pdl` is a small test helper that runs a PDL program against that
 backend. Importing this module does not import mlx.
+
+A block that opens a file should resolve its path with `contained_path` (as `self._open_path(path, what)` on a block),
+which keeps it inside the program's directory; opening a file without it bypasses containment.
 '''
 
 from dataclasses import dataclass
@@ -24,6 +27,7 @@ from generative_redfoot.object_pdl_model import (
     PDLStructuredBlock,
     validate_block_keys,
 )
+from generative_redfoot.paths import contained_path
 
 __all__ = [
     'GenerationDefaults',
@@ -36,6 +40,7 @@ __all__ = [
     'PDLStructuredBlock',
     'ParseDispatcher',
     'WorldLoomRead',
+    'contained_path',
     'evaluate',
     'make_dispatcher',
     'make_program',
