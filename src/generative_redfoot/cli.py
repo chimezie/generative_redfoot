@@ -114,18 +114,24 @@ def make_program(
     cache_lookup: dict,
     initial_context: dict | None = None,
     base_dir=None,
-    allow_any_path=False
+    allow_any_path=False,
 ) -> PDLProgram:
-    '''Instantiate a PDL program with the runtime wiring its MLX blocks need'''
-    program = PDLProgram(program_yaml,
-                         dispatcher=dispatcher,
-                         initial_context=initial_context,
-                         base_dir=base_dir,
-                         allow_any_path=allow_any_path)
+    '''
+    Instantiate a PDL program with the runtime wiring its MLX blocks need.
+
+    Args:
+        base_dir: the directory files are opened from (default: the working directory)
+        allow_any_path: let the program open files outside base_dir, with a warning; never set for services
+    '''
+    program = PDLProgram(
+        program_yaml, dispatcher=dispatcher, initial_context=initial_context, base_dir=base_dir,
+        allow_any_path=allow_any_path,
+    )
     program.backend, program.defaults, program.cache_lookup = backend, defaults, cache_lookup
     return program
 
 
+ALLOW_ANY_PATH_OPTION = '--allow-any-path'  # the local-only opt-out from file containment (paths.py)
 CACHE_SHAPE_ERROR = 'cache must be a list with one mapping whose `text` list ends with a `content_model` block'
 
 
@@ -323,6 +329,12 @@ def configure_service_logging(server_config: dict) -> tuple[logging.Logger, str]
     metavar='MODULE',
     help='Load block classes from a Python module or .py file (repeatable)',
 )
+@click.option(
+    ALLOW_ANY_PATH_OPTION,
+    'allow_any_path',
+    is_flag=True,
+    help='Let a local run open files outside the directory of PDL_FILE (refused for services)',
+)
 @click.argument('pdl_file')
 def main(
     temperature,
@@ -335,6 +347,7 @@ def main(
     verbose,
     variables,
     extensions,
+    allow_any_path,
     pdl_file,
 ):
     '''
@@ -360,9 +373,13 @@ def main(
     with open(pdl_file) as file:
         program_yaml = yaml.safe_load(file)
     base_dir = Path(pdl_file).resolve().parent
+    if allow_any_path and program_yaml.get('server'):  # a service never opens files outside its directory
+        raise click.UsageError(f'{ALLOW_ANY_PATH_OPTION} is for local runs; {pdl_file} has a server section')
     ctx = dict(variables) if variables else {}
     try:
-        program = make_program(program_yaml, dispatcher, backend, defaults, {}, ctx, base_dir=base_dir)
+        program = make_program(
+            program_yaml, dispatcher, backend, defaults, {}, ctx, base_dir=base_dir, allow_any_path=allow_any_path
+        )
         cache_lookup = prepare_caches(program, ctx, verbose)
     except ValueError as e:  # mistakes in the PDL file (unknown keys or blocks, bad cache options)
         if verbose:

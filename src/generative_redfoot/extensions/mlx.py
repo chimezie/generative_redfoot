@@ -309,7 +309,7 @@ class MLXModelEvaluation(MLXModelEvaluationBase):
             raise ValueError('No context found for model evaluation.')
         if self.cot_prefix:
             print(f'### Adding Chain-of Thought Few Shot examples specified in {self.cot_prefix} ###')
-            with open(self.cot_prefix) as cot_content:
+            with self._open_path(self.cot_prefix, 'cot_prefix file').open(encoding='utf-8') as cot_content:
                 insert_cot_messages(messages, json.load(cot_content))
         if verbose:
             from pprint import pprint  # noqa: PLC0415
