@@ -1,5 +1,81 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.4.0] - 20261210
+
+Security fixes for [issue 5](https://github.com/chimezie/generative_redfoot/issues/5) (file containment, no request
+data in logs or errors, resource limits for services) and `redfoot-editor`, a block-based editor for PDL programs.
+**Breaking changes** are marked; see README "Upgrading from 0.3".
+
+### Added
+- `redfoot-editor`: a local, block-based (Blockly 13.5.0, vendored) editor to view, create and change PDL programs in
+  the browser, with a live YAML view and the interpreter's parse-time checks.  It runs no models.  YAML comments and
+  quoting style are lost when a changed program is saved.  `parameters` and `for` are edited as name / value rows,
+  empty optional fields are hidden until asked for, and blocks with problems show a warning
+- `generative_redfoot.editor`: the framework-free core behind it (block definitions, YAML <-> workspace conversion,
+  validation, contained file access), a FastAPI app (`editor.app.build_editor_app`), and an empty `[editor]` extra
+- `scripts/vendor_blockly.sh` to upgrade the vendored Blockly build
+- Extension block classes may declare how `redfoot-editor` draws them with a plain-data `EDITOR` attribute (title,
+  colour, tooltip, and per key a kind, label, prominence, requirement and choices); without one, a block is derived
+  from its nearest built-in ancestor and its declared keys.  A malformed `EDITOR` stops the editor at startup
+- `--allow-any-path` (CLI) and `allow_any_path=True` (`make_program`): let a local run open files outside the PDL
+  file's directory, with a warning for each; a program with a `server` section refuses the option
+- `server` section limits, each with a default: `max_request_bytes` (16 MiB), `max_repeat_iterations` (10,000 per
+  request), `max_tokens` (32,768), `max_pdf_pages` (1,000), `max_concurrent_requests` (8) and
+  `request_timeout_seconds` (600).  A limit that is not a positive number stops the service from starting
+- `extension_api.contained_path` (`generative_redfoot.paths`): the containment check, for extension blocks that open
+  files (`self._open_path(path, what)` on a block)
+- `generative_redfoot.limits`: `Limits`, `RequestBudget`, `LimitExceededError`, `DeadlineExceededError`
+- `run_pdl(..., allow_any_path=True)`, and `paths.OutsideRootsError` (a `ValueError`) for a path outside every allowed
+  directory
+- `redfoot-editor`: the `server` block has fields for the six limit keys and reports a limit that is not a positive
+  number; editor errors use the standard status titles, and an unexpected failure gives only an incident id
+
+### Changed
+- `cli.check_cache_shape`: the `cache` section's layout check, split out of `prepare_caches` so it can be used without
+  building a cache
+- **Breaking:** every file a program opens (`read`, `PDF_filename_*`, `read_from_wordloom`, `cot_prefix`) must be
+  inside the program's directory (the PDL file's directory for the CLI); a loom may also be in the prompts directory.
+  An outside path is refused without being named
+- **Breaking:** relative `PDF_filename_*` paths and looms named with a directory part (`./name.toml`) resolve from the
+  program's directory instead of the current directory
+- **Breaking:** service errors are RFC 9457 `application/problem+json` responses with an incident id and no error
+  message (415, 404 and 405 included); the log has the same id with the exception type and stack frames
+- **Breaking:** a service request prints nothing and never runs verbose, whatever `--verbose` says; the service log has
+  no request values (see Security)
+- **Breaking:** more than `max_concurrent_requests` requests in flight get 503 instead of waiting; generation still runs
+  one request at a time
+- A request over `max_repeat_iterations` or `max_pdf_pages` gets 422 with a `detail` naming the limit, logged as a
+  warning without stack frames
+- **Breaking:** file inclusion in a bare-filename loom is relative to, and confined to, the prompts directory instead
+  of the project root (`file:schema.json`, not `file:prompts/schema.json`)
+- The service runs uvicorn without an access log, which would record request query strings
+- `${ ... }` expressions can no longer change context lists or dicts in place (`append`, `update`, ...)
+- All logging goes through named loggers with lazy `%` arguments; ruff's `G` rules are on
+
+### Fixed
+- `redfoot-editor` with `GENERATIVE_REDFOOT_ROOT` set to something that is not a directory exits with a message
+  instead of a traceback
+- A `PDF_*` block without PyMuPDF installed makes the CLI exit with `<pdl file>: PDF reading requires the pymupdf
+  package; install it with: pip install 'generative_redfoot[pdf]'` instead of an `ImportError` traceback
+  (`MissingDependencyError`, an `ImportError` subclass; `--verbose` still shows the traceback)
+
+### Security
+Fixes for [issue 5](https://github.com/chimezie/generative_redfoot/issues/5); a request value or model output may no
+longer use the program's authority:
+- File containment (CWE-22, CWE-73): paths from requests, model output or the PDL file are resolved and must stay
+  inside the allowed directories; file descriptors, byte paths and NUL bytes are refused (NUL as a 400)
+- No request values in logs or output (CWE-532): not prompts, completions, form values or field names, uploads, header
+  values, `def` values or rejected paths
+- No internals in error responses (CWE-209): problem+json with an incident id only
+- Resource limits (CWE-770): the `server` limits above, plus at most 32 million characters from one `${ ... }`
+  evaluation and 16 MiB of included files per WordLoom load, everywhere
+- Expressions run in Jinja's `ImmutableSandboxedEnvironment`.  Format widths and precisions past the output cap
+  (`str.format`, `str.format_map`, the `%` operator and the `format` filter, including `{0:>N}` and `%(name)Nd`) are
+  refused before the string is built
+- Dependency minimums: `jinja2>=3.1.6` (CVE-2025-27516), `starlette>=1.3.1` (CVE-2026-54283)
+
 ## [0.3.0] - 20261130
 
 Brings the project current with mlx-lm and WordLoom after a year, makes it testable off Apple hardware, and aligns

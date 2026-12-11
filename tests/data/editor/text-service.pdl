@@ -1,0 +1,22 @@
+# A text-in, text-out service.  Run from this directory:  generative_redfoot service.pdl   (after the owner approves)
+server:
+  host: 127.0.0.1               # loopback only: the service has no authentication
+  port: 8700
+  request_body_marker: document_text   # the request body is bound to this variable (and is the loom marker)
+  path: /summarize
+  content_type: text/plain      # other raw content types get 415
+  log_level: info
+  log_path: /tmp/redfoot_service.log
+
+description: summarize the request body
+text:
+  - role: system
+    read_from_wordloom: summarize.loom.toml
+    items: summarize_system
+    contribute: [context]
+  - role: user
+    read_from_wordloom: summarize.loom.toml
+    items: summarize_request    # ends with the {document_text} marker
+    contribute: [context]
+  - model: mlx-community/Llama-3.2-3B-Instruct-4bit
+    parameters: {max_tokens: 300, temperature: 0.2}

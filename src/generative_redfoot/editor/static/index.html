@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Redfoot PDL editor</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/editor.css">
+</head>
+<body>
+  <header>
+    <strong>PDL editor</strong>
+    <select id="files" aria-label="PDL file"></select>
+    <button id="open">Open</button>
+    <button id="new">New</button>
+    <button id="save">Save</button>
+    <button id="save-as">Save as</button>
+    <button id="toggle-yaml" aria-pressed="true">YAML</button>
+    <span id="name"></span>
+    <span id="status" role="status"></span>
+  </header>
+  <main>
+    <aside id="side">
+      <pre id="yaml" aria-label="Generated YAML"></pre>
+      <h2>Problems</h2>
+      <ul id="issues"></ul>
+    </aside>
+    <div id="workspace"></div>
+  </main>
+  <script src="/static/vendor/blockly/blockly_compressed.js"></script>
+  <script src="/static/vendor/blockly/msg/en.js"></script>
+  <script src="/static/vendor/blockly/field-multilineinput.js"></script>
+  <script src="/static/blocks.js"></script>
+  <script src="/static/editor.js"></script>
+</body>
+</html>

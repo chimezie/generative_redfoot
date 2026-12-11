@@ -15,7 +15,14 @@ import re
 import time
 from collections import OrderedDict
 
+from generative_redfoot.limits import LimitExceededError
+
 logger = logging.getLogger(__name__)
+
+
+class MissingDependencyError(ImportError):
+    '''An optional package is not installed; the message says how to install it (the CLI hides the traceback)'''
+
 
 MAX_CACHED_DOCUMENTS = 32  # extracted texts kept in memory (least recently used are dropped)
 MAX_CACHED_TEXT_BYTES = 1024 * 1024  # larger extractions are returned but not cached
@@ -63,25 +70,56 @@ def clear_cache():
     _cache.clear()
 
 
+def _pymupdf():
+    '''Import PyMuPDF, or explain how to install it'''
+    try:
+        import pymupdf  # noqa: PLC0415
+    except ImportError:
+        raise MissingDependencyError(
+            "PDF reading requires the pymupdf package; install it with: pip install 'generative_redfoot[pdf]'"
+        ) from None
+    return pymupdf
+
+
+def _check_page_count(pymupdf, file_bytes: bytes, max_pages: int) -> None:
+    '''Raise LimitExceededError for a PDF with more than `max_pages` pages (unreadable PDFs are left to extraction)'''
+    try:
+        with pymupdf.open(stream=file_bytes, filetype='pdf') as doc:
+            pages = doc.page_count
+    except Exception:  # noqa: BLE001 (extraction reports an invalid PDF properly)
+        return
+    if pages > max_pages:
+        raise LimitExceededError('the PDF has more pages than max_pdf_pages')
+
+
 def normalize_ocr_text(text: str) -> str:
     '''Collapse whitespace runs (including newlines) to single spaces'''
     return re.sub(r'\s+', ' ', text)
 
 
-def extract_pdf_text(file_bytes: bytes, ocr: bool, cache: TextCache | None = None) -> str:
+def extract_pdf_text(
+    file_bytes: bytes, ocr: bool, cache: TextCache | None = None, max_pages: int | None = None
+) -> str:
     '''
     Extract text from PDF bytes: OCR'd (whitespace-normalized) when `ocr`, otherwise from the text layer as is.
     Results are memoized in `cache` (the module-level cache by default).
+
+    Args:
+        file_bytes: the PDF
+        ocr: OCR each page instead of reading its text layer
+        cache: where to memoize results
+        max_pages: refuse longer PDFs (a service's `max_pdf_pages`), checked before the cache so a cached long PDF
+            is refused too
     '''
     cache = _cache if cache is None else cache
+    pymupdf = _pymupdf() if max_pages is not None else None
+    if max_pages is not None:
+        _check_page_count(pymupdf, file_bytes, max_pages)
     key = TextCache.key(file_bytes, ocr)
     if (cached := cache.get(key)) is not None:
-        logger.debug(f'PDF text cache hit for {key[0][:12]} (ocr={ocr})')
+        logger.debug('PDF text cache hit for %s (ocr=%s)', key[0][:12], ocr)
         return cached
-    try:
-        import pymupdf  # noqa: PLC0415
-    except ImportError:
-        raise ImportError('PDF reading requires the pymupdf package to be installed') from None
+    pymupdf = pymupdf or _pymupdf()
 
     out = io.StringIO()
     tail = ''  # last character written so far
@@ -112,7 +150,7 @@ def extract_pdf_text(file_bytes: bytes, ocr: bool, cache: TextCache | None = Non
             ) from e
         raise
     text = out.getvalue()
-    logger.info(f'Extracted PDF text ({"OCR" if ocr else "text layer"}) in {time.perf_counter() - start:.3f}s')
+    logger.info('Extracted PDF text (%s) in %.3fs', 'OCR' if ocr else 'text layer', time.perf_counter() - start)
     if not cache.set(key, text):
-        logger.debug(f'Extracted text too large to cache for {key[0][:12]}')
+        logger.debug('Extracted text too large to cache for %s', key[0][:12])
     return text

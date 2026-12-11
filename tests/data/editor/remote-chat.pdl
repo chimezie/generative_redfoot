@@ -1,0 +1,15 @@
+# One question to a remote OpenAI-compatible server.  Needs `--extension ../extensions/remote_model.py` (copy it next
+# to the program) and REDFOOT_REMOTE_BASE_URL (and REDFOOT_REMOTE_API_KEY if the server wants a key) in the environment.
+# Run with: generative_redfoot --extension remote_model.py -v question "Why is the sky blue?" remote-chat.pdl
+description: one question, one answer from a remote server
+text:
+  - role: system
+    text: You are a careful assistant.  Be concise.
+    contribute: [context]
+  - role: user
+    text: ${ question }
+    contribute: [context]
+  - remote_model: my-server-model-name   # ask the owner which model the server serves
+    parameters:
+      max_tokens: 300
+      temperature: 0.2

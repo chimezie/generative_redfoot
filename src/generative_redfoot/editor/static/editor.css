@@ -1,0 +1,22 @@
+:root { --line: #d0d4da; --panel: #f6f7f9; --text: #1d232b; --error: #b3261e; --warning: #8a5a00; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px system-ui, sans-serif;
+  color: var(--text); background: #fff; }
+header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 12px;
+  border-bottom: 1px solid var(--line); background: var(--panel); }
+select { min-width: 16em; max-width: 32em; }
+#name { font-family: ui-monospace, monospace; }
+#status { margin-left: auto; }
+#status.error { color: var(--error); }
+main { flex: 1; display: flex; min-height: 0; }
+#side { width: 30%; min-width: 260px; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+#side[hidden] { display: none; }
+#yaml { flex: 3; margin: 0; padding: 12px; overflow: auto; font: 12px/1.45 ui-monospace, monospace; }
+#side h2 { margin: 0; padding: 6px 12px; font-size: 13px; background: var(--panel); border-block: 1px solid var(--line); }
+#issues { flex: 1; margin: 0; padding: 4px 0; overflow: auto; list-style: none; }
+#issues button { width: 100%; padding: 4px 12px; text-align: left; font: inherit; background: none; border: 0;
+  cursor: pointer; color: var(--error); }
+#issues button.warning { color: var(--warning); }
+#issues button:hover { background: var(--panel); }
+#issues .none { padding: 4px 12px; }
+#workspace { flex: 1; min-width: 0; }

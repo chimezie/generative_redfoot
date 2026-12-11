@@ -8,7 +8,7 @@ contain broken words, stray characters, or headers and footers repeated on every
 commenting on it.
 
 {guidelines}"""
-guidelines = "file:prompts/briefing_guidelines.md"
+guidelines = "file:briefing_guidelines.md"
 
 [briefing_request]
 _ = """Write a briefing on the document below.  Use exactly these three sections, with these headings:

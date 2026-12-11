@@ -1,12 +1,20 @@
+'''
+PDF text extraction (`pdf_text.py`) and the `PDF_*` blocks: coercion of raw sources, filename reads, error reporting,
+OCR text normalization and the extraction cache. Filename reads set `base_dir` to cover the files they open.
+'''
+
 import logging
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from click.testing import CliRunner
 
 from generative_redfoot import pdf_text
+from generative_redfoot.cli import main
 from generative_redfoot.object_pdl_model import ParseDispatcher, PDFRead, PDLProgram, PDLText
 
 TEST_PDF = Path(__file__).parent / 'Test.pdf'
@@ -19,11 +27,20 @@ def fresh_text_cache():
     pdf_text.clear_cache()
 
 
-def run_pdf_block(mode, value, context=None):
+def run_pdf_block(mode, value, context=None, base_dir=TEST_PDF.parent):  # file reads stay inside base_dir
+    '''
+    Run a program holding one PDF block and return the extracted text.
+
+    Args:
+        mode: one of the `PDF_*` block keys.
+        value: YAML text of the block's value.
+        context: initial evaluation environment.
+        base_dir: directory the block may read from; defaults to where Test.pdf lives.
+    '''
     pdl = f'description: t\ntext:\n- {mode}: {value}\n  contribute: [context]\n'
     dispatcher = ParseDispatcher()
     dispatcher.DISPATCH_RESOLUTION_ORDER = [PDLText, PDFRead]
-    p = PDLProgram(yaml.safe_load(pdl), dispatcher=dispatcher, initial_context=context or {})
+    p = PDLProgram(yaml.safe_load(pdl), dispatcher=dispatcher, initial_context=context or {}, base_dir=base_dir)
     p.execute()
     return p.evaluation_environment['_'][0]['content']
 
@@ -68,8 +85,14 @@ def test_pdf_bytes_coercions(tmp_path):
 
 
 def test_missing_file_is_reported(tmp_path):
+    '''
+    A missing PDF inside base_dir is reported as missing.
+
+    Args:
+        tmp_path: pytest fixture; the empty base_dir.
+    '''
     with pytest.raises(FileNotFoundError, match='does not exist'):
-        run_pdf_block('PDF_filename_txt', '{ $f }', {'f': str(tmp_path / 'nope.pdf')})
+        run_pdf_block('PDF_filename_txt', '{ $f }', {'f': str(tmp_path / 'nope.pdf')}, base_dir=tmp_path)
 
 
 def test_empty_path_is_reported():
@@ -105,6 +128,29 @@ def test_second_extraction_is_a_cache_hit(pymupdf, caplog):
 def test_corrupted_pdf_is_a_value_error(pymupdf):
     with pytest.raises(ValueError, match='invalid or corrupted'):
         pdf_text.extract_pdf_text(b'this is not a pdf', ocr=False)
+
+
+def test_missing_pymupdf_says_how_to_install_it(monkeypatch):
+    monkeypatch.setitem(sys.modules, 'pymupdf', None)  # an import of a None entry fails, as if not installed
+    with pytest.raises(pdf_text.MissingDependencyError, match=r'generative_redfoot\[pdf\]'):
+        pdf_text.extract_pdf_text(b'%PDF-1.4 uncached', ocr=False)
+
+
+def test_cli_reports_missing_pymupdf_without_a_traceback(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, 'pymupdf', None)
+    (tmp_path / 'doc.pdf').write_bytes(b'%PDF-1.4 uncached for the cli test')
+    pdl = tmp_path / 'read.pdl'
+    pdl.write_text(f'description: t\ntext:\n- PDF_filename_txt: {tmp_path / "doc.pdf"}\n')
+
+    result = CliRunner().invoke(main, [str(pdl)])
+
+    assert result.exit_code == 1, result.output
+    assert f'Error: {pdl}: PDF reading requires the pymupdf package' in result.output
+    assert 'generative_redfoot[pdf]' in result.output
+    assert 'Traceback' not in result.output
+    # --verbose keeps the original exception
+    verbose = CliRunner().invoke(main, ['--verbose', str(pdl)])
+    assert isinstance(verbose.exception, pdf_text.MissingDependencyError)
 
 
 @pytest.mark.skipif(shutil.which('tesseract') is not None or os.environ.get('TESSDATA_PREFIX'),

@@ -1,4 +1,8 @@
-'''Untrusted request data: form fields, `read` without input, and raw PDF sources (Stage 1).'''
+'''
+Untrusted request data: form fields must not replace operator variables or the message list, a service never waits on
+standard input for a `read`, and raw PDF modes treat a string as document content, never as a path. These tests check
+the behaviour and status codes; what error bodies may say is covered in test_security_issue5.py (H3).
+'''
 
 import asyncio
 import logging
@@ -120,6 +124,12 @@ def test_read_without_a_value_still_prompts_locally(monkeypatch):
 
 
 def test_service_read_without_a_value_fails_instead_of_prompting(monkeypatch):
+    '''
+    A bare `read:` in a service fails the request rather than calling `input`.
+
+    Args:
+        monkeypatch: pytest fixture, used to make any call to `input` fail the test.
+    '''
     def must_not_prompt(prompt):
         raise AssertionError('the service must not wait for keyboard input')
 
@@ -135,8 +145,7 @@ text:
     client, _ = client_for(pdl)
     response = post(client, content=b'body', headers={'content-type': 'text/plain'})
 
-    assert response.status_code == 500
-    assert 'standard input' in response.text and 'not available in a service' in response.text
+    assert response.status_code == 500  # and `input` was never called
 
 
 # --- 1C: raw PDF reads never open a path -----------------------------------------------------------------------------
@@ -153,6 +162,9 @@ def test_pdf_bytes_never_treats_a_string_as_a_path(tmp_path):
 
 
 def test_service_cannot_make_a_raw_pdf_read_open_a_file():
+    '''
+    A request body naming a real PDF is parsed as document bytes (and rejected); the file is never opened.
+    '''
     pdl = '''
 server: {host: 127.0.0.1, port: 1, request_body_marker: document_text, path: /gen}
 description: svc
@@ -164,6 +176,5 @@ text:
     client, _ = client_for(pdl)
     response = post(client, content=str(TEST_PDF).encode('utf-8'), headers={'content-type': 'text/plain'})
 
-    assert response.status_code == 500
-    assert 'invalid or corrupted' in response.text
+    assert response.status_code == 500  # the string was parsed as PDF content, and rejected
     assert 'quick brown fox' not in response.text

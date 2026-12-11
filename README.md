@@ -2,6 +2,8 @@
 A generative, conversational workflow and multi-agent system using [PDL](https://github.com/IBM/prompt-declaration-language)
 and [mlx-lm](https://github.com/ml-explore/mlx-lm): declarative YAML programs that chain local LLM calls, with prompt
 libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt caching, and one-file web services.
+Programs can be written as text or viewed and changed as blocks in the browser with the included
+[PDL editor](#pdl-editor).
 
 ## Table of Contents
 - [Introduction](#generative-redfoot)
@@ -11,9 +13,16 @@ libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt 
 - [Usage](#usage)
   - [Sampling parameters](#sampling-parameters)
   - [Block reference](#block-reference)
+- [PDL editor](#pdl-editor)
+  - [A first session](#a-first-session)
+  - [The window](#the-window)
+  - [Files and saving](#files-and-saving)
+  - [Running it on another machine](#running-it-on-another-machine)
 - [PDL compatibility](#pdl-compatibility)
 - [Caching](#caching)
 - [Service Deployment](#service-deployment)
+  - [Limits](#limits)
+  - [Logs and errors](#logs-and-errors)
 - [Extensions](#extensions)
   - [PDF Reading](#pdf-reading)
   - [Draft Model Support](#draft-model-support)
@@ -22,10 +31,12 @@ libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt 
   - [Chain of Thought (CoT) prefix](#chain-of-thought-cot-prefix)
   - [Abstractive proposition segmentation (APS)](#abstractive-proposition-segmentation-aps)
 - [Writing an extension](#writing-an-extension)
+  - [Showing an extension in the editor](#showing-an-extension-in-the-editor)
   - [How an extension runs](#how-an-extension-runs)
 - [Examples](#examples)
 - [Environment variables](#environment-variables)
 - [Development and testing](#development-and-testing)
+- [Upgrading from 0.3](#upgrading-from-03)
 - [Upgrading from 0.2](#upgrading-from-02)
 - [Roadmap](#roadmap)
 
@@ -78,6 +89,9 @@ uv pip install '.[pdf]'          # + PDF reading via PyMuPDF (OCR modes also nee
 uv pip install '.[gemma_aps]'    # + nltk for the proposition-segmentation model
 ```
 
+The core install includes the [PDL editor](#pdl-editor), `redfoot-editor`.  It never runs a model, so it works on
+any platform.
+
 Alpha One reasoning needs [alpha-one-mlx](https://github.com/chimezie/alpha-one-mlx), which is not on PyPI;
 install it separately with `uv pip install git+https://github.com/chimezie/alpha-one-mlx`.
 
@@ -108,6 +122,8 @@ Options:
   --verbose / --no-verbose
   -v, --variables <TEXT TEXT>...  Key/value pair injected into the PDL context
   --extension MODULE              Load block classes from a Python module or .py file (repeatable)
+  --allow-any-path                Let a local run open files outside the
+                                  directory of PDL_FILE (refused for services)
   --help                          Show this message and exit.
 
 generative_redfoot document.pdl
@@ -118,6 +134,12 @@ The main argument is a PDL program (a YAML file), possibly with extensions of th
 generative_redfoot.  `-v` variables seed the program's context and can be referenced from blocks with expressions (for
 example `PDF_filename_txt: ${ context_file }`) or used as [Wordloom](#prompt-management-via-wordloom) markers.  With
 `--verbose`, the model blocks also report how many prompt tokens were sent and how many were already cached.
+
+A program may only open files inside the PDL file's directory (and, for Wordloom files, the prompts directory): `read`,
+`PDF_filename_*`, `read_from_wordloom` and `cot_prefix` paths are resolved, symbolic links included, and refused if they
+end up anywhere else.  Relative paths resolve from the PDL file's directory.  `--allow-any-path` lifts this for a
+trusted local run and logs a warning for each file opened outside; a program with a `server` section refuses it.  The
+library equivalents are `make_program(..., allow_any_path=True)` and `run_pdl(..., allow_any_path=True)`.
 
 A minimal chatbot:
 
@@ -197,6 +219,102 @@ as a user message.  Every block returns its result; `def` binds it, and `defs` e
 ones can use earlier ones (a `defs` entry overwrites a variable of the same name, including one passed with `-v`
 or bound from a request).  A key a block does not recognise is rejected when the program is built, with a suggestion
 for the closest valid spelling.  `structured_output` blocks (Toolio) were removed in 0.3.
+
+## PDL editor
+
+`redfoot-editor` is a local web editor that shows a PDL program as blocks, using
+[Blockly](https://docs.blockly.com/) (version 13.5.0, included in the package; nothing is fetched at run time).  Use it
+to see how a program fits together, to change one without minding YAML indentation, or to start a new one.  It edits
+programs and does not run them: run the saved file with `generative_redfoot`.
+
+![The PDL editor showing the PDF service example: the YAML and problems on the left, the program as blocks on the right](https://raw.githubusercontent.com/chimezie/generative_redfoot/main/docs/pdl_editor.png)
+
+```bash
+redfoot-editor --root examples
+```
+
+Then open <http://127.0.0.1:8710/>.  Stop the editor with Ctrl+C.
+
+| Option | Default | Notes |
+|---|---|---|
+| `--root` | `$GENERATIVE_REDFOOT_ROOT`, else the current directory | only `.pdl`, `.yaml` and `.yml` files under it can be opened or saved |
+| `--host` | `127.0.0.1` | there is **no login**: anyone who can reach the address can read and overwrite those files |
+| `--port` | 8710 | |
+| `--extension` | none | as for `generative_redfoot`; extension blocks are drawn from their class (see [Showing an extension in the editor](#showing-an-extension-in-the-editor)) |
+
+### A first session
+
+From a checkout of this repository, work on a copy of the [PDF service example](examples/pdf_service/), because saving
+a changed program drops its YAML comments:
+
+```bash
+cp -r examples/pdf_service my_service
+```
+
+```bash
+redfoot-editor --root my_service
+```
+
+1. Open <http://127.0.0.1:8710/>, choose `service.pdl` in the list and press **Open**.  The program block holds the
+   `cache`, `server` and `text` sections, and the panel at the left shows the same program as YAML.
+2. In the `model` block near the bottom, click the `400` beside `max_tokens`, type `600` and press Enter.  The YAML
+   follows, and a dot after the file name marks unsaved changes.
+3. On the `server` block, press the arrow button beside its title to show the empty optional fields.  Type `0` in
+   `max_tokens` there: **Problems** lists `server max_tokens must be a positive whole number`, and the block gets a
+   warning icon.  Clear the field again.
+4. Press **Save**, and confirm that the comments may be dropped.
+
+The saved file is an ordinary PDL program.  Stop the editor and run it as in the
+[example's instructions](examples/pdf_service/README.md) (this needs Apple Silicon):
+
+```bash
+cd my_service
+```
+
+```bash
+generative_redfoot --verbose service.pdl
+```
+
+### The window
+
+- **Toolbox.**  Drag blocks from it into the program block.  **Text** holds literal text, values and variable
+  definitions; **Blocks** the block types of the [block reference](#block-reference); **Program** the `cache` and
+  `server` sections; **Extensions**, shown when `--extension` is given, the blocks of those plugins.  Blocks that are
+  not attached to the program block are greyed out and not saved.
+- **Fields.**  Blocks show their main fields; the arrow button on a block's title shows the empty optional ones too.
+  `parameters`, `alpha_one` and `repeat`'s `for` have a **+** button that adds a name / value row.  Values are typed as
+  one line of YAML.  To give the whole value as an expression instead, remove the rows and type it into the field
+  itself.
+- **YAML and problems.**  The panel at the left shows the YAML that would be saved (the **YAML** button hides it) and
+  the problems the interpreter's parser finds in it.  Click a problem to select its block, which also carries a
+  warning icon with the message.  Problems do not stop you saving, so unfinished work can be kept.
+- **What blocks cannot show.**  The diagram never shows YAML text; the side panel does.  A key a block has no field for
+  (a typo, or a value its field cannot hold, such as `role: tool`) appears in the block's **other keys** rows, where
+  you can fix or remove it.  A number, list or plain mapping where a block may stand is a one-line **value** block.
+- **Extensions that are not loaded.**  Their blocks are **placeholders** naming the key ("not loaded:
+  critique_model").  A placeholder can be moved or deleted, and is saved back unchanged, but cannot be edited until
+  the editor is started with that `--extension`.  An unusual `cache` or `server` section is kept the same way.
+
+### Files and saving
+
+- **New** starts an empty program.  **Save** asks for a name the first time; **Save as** writes a copy under a new
+  name.  Names are relative to `--root`, their folder must already exist, and an existing file is not overwritten by
+  **Save as** under a different name.
+- Saving a changed program rewrites the file: **YAML comments, blank lines and quoting style are lost** (you are asked
+  first when the file has comments).  Key order is kept, and saving an unchanged program leaves the file alone.
+- Saving is refused if the file changed on disk after you opened it.
+- The list leaves out hidden files and folders, `node_modules`, `__pycache__`, `venv`, `dist` and `build`, and links
+  that lead outside `--root`.  Files over 1 MB cannot be opened.  Reload the page to see files added since it loaded.
+- The editor never runs a model, reads a prompt file or opens a PDF.
+
+### Running it on another machine
+
+Keep the editor on its default address and forward the port over SSH, rather than exposing it with `--host`.  Start
+`redfoot-editor` on the remote machine, then on your own run the following and open <http://127.0.0.1:8710/>:
+
+```bash
+ssh -L 8710:127.0.0.1:8710 user@remote-host
+```
 
 ## PDL compatibility
 
@@ -358,6 +476,7 @@ Server configuration parameters:
 - `content_type`: Expected content type of incoming requests (optional - if omitted, any content type is accepted)
 - `log_level`: Logging level (debug, info, warning, error)
 - `log_path`: Path to log file
+- the [limits](#limits) below, each optional
 
 The service accepts POST requests with the specified content type and processes the request body using the PDL program. The result is returned as plain text.
 
@@ -369,18 +488,19 @@ The `request_body_marker` is used to bind incoming request content to a context 
 - `multipart/form-data` and `application/x-www-form-urlencoded` posts bind **every** form field to a variable of the
   same name; file parts become text if they decode as UTF-8 and raw bytes otherwise (PDF parts are always bytes, for
   `PDF_raw_read_*`).  The marker's own field is the request body and wins for that name.  A form field never
-  overrides a `-v` operator variable or the message list (`_`): such fields are ignored, and their names are logged
-  at WARNING (never their values).
+  overrides a `-v` operator variable or the message list (`_`): such fields are ignored, and their names, which are
+  operator variable names, are logged at WARNING (never their values).
 - If `content_type` is set, other content types get **415**; this applies to raw bodies only, since form posts
-  (`multipart/form-data`, URL-encoded) are accepted whatever `content_type` says.  Errors while running the program give **500** with the
-  message.  The response is the final assistant message as `text/plain`.
+  (`multipart/form-data`, URL-encoded) are accepted whatever `content_type` says.  The response is the final assistant
+  message as `text/plain`; errors are described under [Logs and errors](#logs-and-errors).
 - `-v` variables from the command line are the operator's variables, available to every request's program, and are
   never overridden by form fields.
 - `read:` with no value has no standard input to read in a service; it fails the request instead of waiting for the
   keyboard.  A `read:` with a written `${ ... }` value must name a file.
-- `PDF_filename_*` relative paths resolve from the current directory, while `read` relative paths resolve from the
-  PDL file's directory.
-- Requests are processed **one at a time**: MLX generation runs in a single worker thread and further requests wait.
+- A request can only make the program open files inside the PDL file's directory (or the prompts directory, for
+  Wordloom files); `--allow-any-path` is refused for services.  Relative paths resolve from the PDL file's directory.
+- Generation runs **one request at a time** in a single worker thread.  Up to `max_concurrent_requests` requests wait
+  their turn; more get **503** at once.
 - Models are loaded once and reused across requests; the prefix cache file is re-read per request.
 
 With [`examples/pdf_service/service.pdl`](examples/pdf_service/), run from that directory:
@@ -389,6 +509,46 @@ With [`examples/pdf_service/service.pdl`](examples/pdf_service/), run from that 
 generative_redfoot service.pdl
 curl -X POST -H 'Content-Type: application/pdf' --data-binary @../../tests/Test.pdf http://127.0.0.1:8667/brief
 curl -X POST -F 'document_text=@../../tests/Test.pdf;type=application/pdf' http://127.0.0.1:8667/brief
+```
+
+### Limits
+
+One request cannot make a service read, loop, generate or wait without bound.  Each limit has a default; set a key in
+the `server` section to change it.  A request cannot raise any of them, and a value that is not a positive number stops
+the service from starting.
+
+| `server` key | Default | Over the limit |
+|---|---|---|
+| `max_request_bytes` | 16 MiB (16777216) | **413**, counted on the bytes received (a chunked body with no length too) |
+| `max_repeat_iterations` | 10000 | **422**; one total per request, shared by every `repeat`, however it stops |
+| `max_tokens` | 32768 | a larger `max_tokens` (from the program or the request) is lowered to it |
+| `max_pdf_pages` | 1000 | **422** |
+| `max_concurrent_requests` | 8 | **503** at once instead of waiting |
+| `request_timeout_seconds` | 600 | **504**; the program starts no further model calls or loop iterations |
+
+Two caps apply everywhere, services or not: one `${ ... }` evaluation may build at most 32 million characters, and one
+Wordloom load may include at most 16 MiB of files.
+
+### Logs and errors
+
+In a medical deployment, request text, prompts and completions are all protected health information, so a service
+keeps them out of its log and output:
+
+- A request prints nothing to stdout, even with `--verbose`, and never runs the model verbose.
+- The log records the request's incident id, the kind of body (raw, multipart or URL-encoded), sizes, timings, the
+  names of `-v` operator variables and of ignored form fields, never a value: no body, form field (name or value),
+  upload, header value, `def` value, model output or rejected path.
+- Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json` response with the
+  standard title for its status and an `instance` of `urn:uuid:<incident id>`, and no error message.  The log has an
+  ERROR record with the same id, the exception type and the stack frames (not the message).  A request whose own data
+  is invalid (a path with a NUL byte) gets **400**; a failure running the program gets **500**.  The framework's own
+  errors (**404**, **405**, a malformed form) are answered the same way.
+- A request over `max_repeat_iterations` or `max_pdf_pages` gets **422** with a `detail` naming the limit; the log has
+  a WARNING with the id and the same text, and no stack frames, since the service did not fail.
+
+```json
+{"type": "about:blank", "title": "Internal Server Error", "status": 500,
+ "instance": "urn:uuid:2f1c9e4a-6d0b-4f7e-9a51-3c8d2b7e10f4"}
 ```
 
 ### Variables and Protocol Binding
@@ -417,6 +577,8 @@ text:
 An undefined variable, a syntax error or any other failure while evaluating an expression raises a `ValueError` that
 names the expression and the original exception.  Values that come from the context, files, request bodies, model
 output and Wordloom items are never re-evaluated, so a document that happens to contain `${` passes through untouched.
+Expressions run in Jinja's immutable sandbox: they can read context values but not change lists or dicts in place
+(`append`, `update`, ...), and one evaluation may build at most 32 million characters.
 
 The legacy non-standard `{ $variable_name }` mapping still works wherever a value is resolved from the context.  It is
 particularly useful for service protocol parameters:
@@ -502,8 +664,8 @@ text:
 
 The enhanced PDF processing includes robust error handling and content validation:
 
-- **File Path Validation** (`PDF_filename_*`): checks that the path exists and is readable; relative paths resolve
-  from the current directory
+- **File Path Validation** (`PDF_filename_*`): the path must name an existing file inside the program's directory;
+  relative paths resolve from that directory
 - **Raw Content Processing** (`PDF_raw_read_*`): accepts uploads, `bytes` and `bytearray`; a string is PDF content,
   not a path
 - **UploadFile Support**: Direct integration with FastAPI's UploadFile objects for web services
@@ -613,16 +775,21 @@ Paths resolve like this:
 
 - a bare filename (`prompt_library.toml`) is looked up in `prompts/` under the project root (the current directory,
   or `$GENERATIVE_REDFOOT_ROOT`; `$GENERATIVE_REDFOOT_PROMPTS_DIR` overrides the `prompts/` directory itself)
-- a path with a directory part, including `./prompt_library.toml`, is relative to the current directory
+- a path with a directory part, including `./prompt_library.toml`, is relative to the PDL file's directory
 - an absolute path is used as given
 
-> **Upgrading:** a bare filename used to mean "relative to the current directory"; use `./name.toml` for that.
+Either way, the loom file must be inside the PDL file's directory or the prompts directory (see `--allow-any-path` in
+[Usage](#usage)).  The files one load includes may add up to at most 16 MiB.
+
+> **Upgrading from 0.2:** a bare filename used to mean "relative to the current directory"; use `./name.toml` for
+> that (relative to the PDL file's directory since 0.4).
 
 Items whose text has `_m = ["marker", ..]` are templates: each marker is filled from the PDL context variable of the
 same name (for example the service's `request_body_marker`).  Items without markers are used verbatim, so literal
 braces are safe.  [File inclusion](https://github.com/OoriData/WordLoom/blob/main/implementation.md#extension-file-inclusion)
-is enabled: a metadata value such as `schema = "file:prompts/schema.json"` makes `{schema}` available to the item's
-text, with paths relative to the project root for bare-filename looms (or to the loom's directory otherwise).  A marker
+is enabled: a metadata value such as `schema = "file:schema.json"` makes `{schema}` available to the item's
+text, with paths relative to the prompts directory for bare-filename looms (or to the loom's directory otherwise), and
+inclusions cannot reach outside that directory.  A marker
 that is also an inclusion (`_m = ["schema"]` together with `schema = "file:..."`) is filled from the file, unless the
 context has a variable of that name, which wins.
 
@@ -644,7 +811,7 @@ as the system prompt and the `hello_prompt` language item from the same file is 
 If specified within a model block, the `cot_prefix` parameter takes a path to a file that captures COT few shot content 
 as a file in the [LLM chat conversation](https://model-spec.openai.com/2025-02-12.html#definitions) JSON format.  This 
 will be incorporated into the conversation structure to ensure this files content is used as few shot / COT for the 
-model generation
+model generation.  The file must be inside the program's directory, and a relative path resolves from it.
 
 ### Abstractive proposition segmentation (APS)
 
@@ -710,7 +877,60 @@ run = run_pdl('text:\n  - shout: hi\n', blocks=[Shout])
 assert run.result == 'HI'  # the backend and final context are on `run` too
 ```
 
+A block that opens a file should resolve its path with `self._open_path(path, what)` (or
+`extension_api.contained_path(path, roots)`), which keeps it inside the program's directory and returns the resolved
+path to open; opening a file any other way bypasses containment.  `what` names the file in messages, e.g. `'cot file'`.
+To read a Wordloom item with the same path rules as `read_from_wordloom`, use
+`generative_redfoot.extensions.loom.load_item(self.program, loom_file, item)` rather than `prompts.load`.
+
 See [`examples/custom_block/`](examples/custom_block/) for a model subclass that critiques its own answer.
+
+### Showing an extension in the editor
+
+[`redfoot-editor`](#pdl-editor) draws an extension's block from the class itself, with no editor code: a subclass of
+a built-in block (such as a `MLXModelEvaluation` with its own `MODEL_KEY`) gets that block's fields, and every other
+key the class accepts gets a one-line value field.  To choose the title, colour, labels and field kinds, add a
+plain-data `EDITOR` attribute.  The interpreter ignores it, and the plugin imports nothing from the editor:
+
+```python
+class SelfCritiqueModel(MLXModelEvaluation):
+    MODEL_KEY = 'critique_model'
+    KEYS = frozenset({'revisions', 'critique_prompts', 'critique_item'})
+    EDITOR = {
+        'title': 'self-critique model',
+        'colour': 290,
+        'keys': {  # listed keys come first on the block, in this order
+            'critique_model': {'label': 'model'},
+            'revisions': {'kind': 'value', 'prominent': True},
+            'critique_prompts': {'kind': 'line', 'label': 'prompts file', 'prominent': True},
+            'critique_item': {'kind': 'line', 'label': 'prompt item'},
+        },
+    }
+```
+
+| Entry | Meaning (default) |
+|---|---|
+| `title`, `colour`, `tooltip` | block label (the trigger key), Blockly hue 0–360, hover text |
+| `keys.<name>.kind` | how the key is drawn (`value`), see below |
+| `keys.<name>.label` | text beside the field (the key name) |
+| `keys.<name>.prominent` | show the field even while it is empty (false) |
+| `keys.<name>.required` | always write the key, even when its field is empty (true for the trigger key) |
+| `keys.<name>.choices` | allowed values, for `choice` |
+
+| Kind | Drawn as |
+|---|---|
+| `line` / `text` | single-line / multiline string field |
+| `reference` | a string, or a legacy `{ $name }` reference |
+| `value` | one line of YAML: a number, `${ ... }`, a short list or mapping |
+| `boolean` / `choice` | dropdown |
+| `mapping` | name / value rows with **+** and **−** buttons |
+| `blocks` / `block` | a stack of child blocks / one child block |
+
+A subclass's `EDITOR` refines its parent's.  The common keys (`description`, `role`, `def`, `defs`, `contribute`) are
+drawn by the editor and cannot be declared.  A class with several trigger keys gets a dropdown to choose between them,
+as the `PDF_*` block does.  A mistake in `EDITOR` (an unknown entry or kind, a key the class does not accept, `choice`
+without `choices`) stops `redfoot-editor` at startup with a message naming the class and entry.  A class that claims
+mappings with its own `dispatch_check` and declares no `TRIGGER_KEYS` cannot be drawn: its blocks show as placeholders.
 
 ### How an extension runs
 
@@ -812,8 +1032,10 @@ the `gemma_aps` extra (`uv pip install '.[gemma_aps]'`).
 | `GENERATIVE_REDFOOT_TEST_MODEL` | model for the integration tests (default `mlx-community/Qwen3-0.6B-4bit`) |
 
 Security notes: `--trust-remote-code` is off by default and should stay off unless you trust the model repository.
-Wordloom file inclusion cannot escape its base directory, but included *content* goes straight into prompts, so only
-include files you trust.
+Files a program opens are confined to its directory (see [Usage](#usage)), services keep request values out of logs
+and errors and limit what one request may use (see [Service Deployment](#service-deployment)).  Wordloom file
+inclusion cannot escape its base directory, but included *content* goes straight into prompts, so only include files
+you trust.
 
 ## Development and testing
 
@@ -842,11 +1064,34 @@ See [AGENTS.md](AGENTS.md) for conventions.  Layout:
 | `src/generative_redfoot/prompts.py` | shared Wordloom loader |
 | `src/generative_redfoot/pdf_text.py` | PDF text / OCR extraction and its result cache |
 | `src/generative_redfoot/cli.py` | CLI, cache bootstrap, `build_app` (FastAPI) |
+| `src/generative_redfoot/paths.py` | `contained_path`, the check every opened file passes |
+| `src/generative_redfoot/limits.py` | service limits (`Limits`) and the per-request budget |
+| `src/generative_redfoot/service_utils.py` | problem+json responses and the request body size limit |
 | `docs/` | the README diagrams: a `.json` source for each, with the `.svg` and `.png` drawn from it |
 
 The diagrams are drawn with [open-diagram](https://pypi.org/project/open-diagram/) (`pip install open-diagram`, not a
 project dependency; the PNG needs Chrome or Chromium).  Edit the `.json` source, never the `.svg`, and redraw it when
 the code it shows changes (the CLI, `ParseDispatcher`, `extension_api.py` or `examples/custom_block/`).
+
+## Upgrading from 0.3
+
+- **Files must be inside the program's directory.**  `read`, `PDF_filename_*`, `read_from_wordloom` and `cot_prefix`
+  can no longer open files elsewhere, even with a path written in the PDL file; a loom may also be in the prompts
+  directory.  Move the files, or run locally with `--allow-any-path` (`make_program(..., allow_any_path=True)` in the
+  library).  Services cannot opt out.
+- Relative `PDF_filename_*` paths and looms named like `./name.toml` resolve from the PDL file's directory, not the
+  current directory; this only matters when you run from another directory.
+- Service errors are `application/problem+json` without the error message; find the failure in the log by the
+  response's `instance` id.  Clients that read the 500 body's text should read `instance` instead.
+- A service prints nothing and logs no request values, and `--verbose` no longer makes requests verbose; use
+  `log_level: debug` for more detail in the log.
+- Services have [limits](#limits) by default.  Raise any that a legitimate request needs (for example
+  `max_request_bytes` for large uploads, or `max_tokens` above 32768) in the `server` section.  More than 8 requests in
+  flight now get 503 instead of waiting.
+- `${ ... }` expressions can no longer change context values in place (`value.append(...)`); build a new value instead.
+- File inclusion in a bare-filename loom is relative to the prompts directory, not the project root: write
+  `file:schema.json` instead of `file:prompts/schema.json`.  Files outside the prompts directory cannot be included.
+- `jinja2` 3.1.6 and `starlette` 1.3.1 are the minimum versions.
 
 ## Upgrading from 0.2
 

@@ -1,7 +1,12 @@
 '''Centralized WordLoom prompt loading.
 
 Loom files named by bare filename live in ``prompts/`` under the project root; file-inclusion is always enabled,
-with ``base_dir`` anchored at the project root (bare names) or at the loom's own directory (explicit paths).
+with ``base_dir`` anchored at the prompts directory (bare names) or at the loom's own directory (explicit paths), so
+a loom cannot pull in the rest of the project (a `.env` file, say).
+
+The text one load includes is capped in total at MAX_INCLUDED_BYTES (WordLoom itself caps each file), so a `dir:` or
+`glob:` inclusion cannot pull an unbounded amount of text into prompts.  The check runs once WordLoom has read the
+files, so it bounds what is kept, cached and sent to a model rather than what is read.
 '''
 
 import logging
@@ -14,6 +19,7 @@ import wordloom
 PROMPTS_DIR_ENV = 'GENERATIVE_REDFOOT_PROMPTS_DIR'
 ROOT_ENV = 'GENERATIVE_REDFOOT_ROOT'
 DEFAULT_DIRNAME = 'prompts'
+MAX_INCLUDED_BYTES = 16 * 1024 * 1024  # total included text per load (UTF-8 bytes)
 MAX_SIGNATURE_FILES = 500  # cap the cache-key walk: a huge directory must not stat every file on every load
 
 logger = logging.getLogger(__name__)
@@ -38,15 +44,27 @@ def _resolve(loom_path) -> tuple[Path, Path]:
         abs_path = p.resolve()
         return abs_path, abs_path.parent
     # Bareness is decided from the original string: Path('./x.toml').parts == ('x.toml',) would look bare
-    if '/' not in s and os.sep not in s:  # bare filename -> prompts dir, inclusions anchored at project root
-        return (prompts_dir() / p).resolve(), project_root()
+    if '/' not in s and os.sep not in s:  # bare filename -> prompts dir, inclusions confined to it too
+        return (prompts_dir() / p).resolve(), prompts_dir()
     abs_path = p.resolve()  # relative with a directory component (incl. './x') -> cwd
     return abs_path, abs_path.parent
 
 
 @lru_cache(maxsize=16)
 def _cached_load(path_str: str, signature: tuple, base_dir_str: str) -> dict:  # signature only keys the cache
-    return wordloom.load(Path(path_str), lang='en', features={'file-inclusion'}, base_dir=Path(base_dir_str))
+    items = wordloom.load(Path(path_str), lang='en', features={'file-inclusion'}, base_dir=Path(base_dir_str))
+    _check_included_size(items)
+    return items
+
+
+def _check_included_size(items: dict) -> None:
+    '''Raise ValueError when the files a load included add up to more than MAX_INCLUDED_BYTES'''
+    unique = {id(item): item for item in items.values()}.values()  # items are indexed by name and by text
+    total = sum(
+        len(str(text).encode('utf-8')) for item in unique for text in getattr(item, 'file_bindings', {}).values()
+    )
+    if total > MAX_INCLUDED_BYTES:
+        raise ValueError(f'a WordLoom load may include at most {MAX_INCLUDED_BYTES:,} bytes of files')
 
 
 def _skip_directory(name: str) -> bool:
@@ -73,8 +91,8 @@ def _signature(abs_path: Path) -> tuple:
             if len(stamps) > MAX_SIGNATURE_FILES:
                 if not _cap_warned:
                     logger.warning(
-                        f'More than {MAX_SIGNATURE_FILES} files beside {abs_path}; edits to included files may need '
-                        'prompts.clear_cache()'
+                        'More than %d files beside %s; edits to included files may need prompts.clear_cache()',
+                        MAX_SIGNATURE_FILES, abs_path,
                     )
                     _cap_warned = True
                 return tuple(stamps)

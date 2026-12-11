@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from generative_redfoot.cli import make_dispatcher, make_program
-from generative_redfoot.expressions import evaluate, resolve_variable_reference
+from generative_redfoot.expressions import OutputTooLargeError, evaluate, resolve_variable_reference
 from generative_redfoot.generation import GenerationDefaults, InMemoryBackend
 from generative_redfoot.pdf_text import extract_pdf_text
 
@@ -117,3 +117,64 @@ text:
     p = program_from(pdl, InMemoryBackend(), ctx={'doc': '${ boom }'})
     p.execute()
     assert p.evaluation_environment['_'] == [{'role': 'user', 'content': '${ boom }'}]
+
+
+# A width far past what can be allocated: refused up front, Python would fail with MemoryError or ValueError instead
+HUGE_WIDTH = 10**15
+
+
+# Each written with WIDTH where the width goes
+HUGE_FORMATS = [
+    "${ '{:>WIDTH}'.format(1) }",
+    "${ '{0:>WIDTH}'.format(1) }",
+    "${ '{:.WIDTHf}'.format(1.0) }",
+    "${ '{:>{}}'.format(1, w) }",
+    "${ '{a:>{w}}'.format_map({'a': 1, 'w': w}) }",
+    "${ '{:>{w[0]}}'.format(1, w=[w]) }",
+    "${ '{:>{0.real}}'.format(w, 1) }",
+    "${ '%(a)WIDTHd' % {'a': 1} }",
+    "${ '%(a)WIDTHd' | format(a=1) }",
+    "${ '%WIDTHd' % 1 }",
+]
+
+
+@pytest.mark.parametrize('expression', [form.replace('WIDTH', str(HUGE_WIDTH)) for form in HUGE_FORMATS])
+def test_format_widths_are_refused_before_the_string_is_built(expression):
+    '''
+    A format width or precision past the output cap, written in the template or passed as an argument, is refused
+    with OutputTooLargeError before formatting, for `str.format`, `str.format_map`, the `%` operator and the
+    `format` filter, with or without a field index or mapping key.
+
+    Args:
+        expression: an expression formatting with a width of HUGE_WIDTH.
+    '''
+    with pytest.raises(ValueError) as exc:
+        evaluate(expression, {'w': HUGE_WIDTH})
+    assert isinstance(exc.value.__cause__, OutputTooLargeError)
+
+
+@pytest.mark.parametrize(
+    'expression',
+    [
+        "${ '{0:>5}'.format(1) }",
+        "${ '{:>{}}'.format(1, 5) }",
+        "${ '{:>{w[0]}}'.format(1, w=[5]) }",
+        "${ '%(a)5d' % {'a': 1} }",
+        "${ '%5d' | format(1) }",
+    ],
+)
+def test_ordinary_format_widths_are_accepted_control(expression):
+    '''
+    Control: the same formatting forms at ordinary widths give the padded text.
+
+    Args:
+        expression: an expression formatting 1 with a width of 5.
+    '''
+    assert evaluate(expression, {}) == '    1'
+
+
+def test_large_numbers_formatted_as_values_are_accepted_control():
+    '''
+    Control: a number above the output cap is formatted when it is a value rather than a width.
+    '''
+    assert evaluate("${ '{} {:>3}'.format(n, 1) }", {'n': HUGE_WIDTH}) == f'{HUGE_WIDTH}   1'

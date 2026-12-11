@@ -35,7 +35,10 @@ from typing import Any
 from fastapi import UploadFile
 
 from generative_redfoot.expressions import evaluate, resolve_variable_reference, stringify
+from generative_redfoot.paths import contained_path
 from generative_redfoot.pdf_text import extract_pdf_text
+
+logger = logging.getLogger(__name__)
 
 
 def pretty_print_list(my_list, sep=', ', and_char=', & '):
@@ -181,6 +184,21 @@ class PDLObject(ABC):
         '''
         pass
 
+    def _say(self, *args, **kwargs) -> None:
+        '''Print for a local run; a quiet program (every service request) prints nothing, since output is PHI'''
+        if not getattr(self.program, 'quiet', False):
+            print(*args, **kwargs)
+
+    def _budget(self):
+        '''The running request's RequestBudget (limits.py), or None outside a service'''
+        return getattr(self.program, 'budget', None)
+
+    def _open_path(self, path, what: str) -> Path:
+        '''The resolved path of a file this block may open: inside the program's base_dir (see paths.py)'''
+        program = self.program
+        allow_any = getattr(program, 'allow_any_path', False)  # stand-in programs in tests have no opt-out
+        return contained_path(path, [program.base_dir], allow_any=allow_any, what=what)
+
 
 class TextCollator(PDLObject):
     def __init__(self, content: Any, program):
@@ -260,11 +278,11 @@ class PDLStructuredBlock:
     def _handle_execution_contribution(self, content: list | str, context: dict):
         if content:
             if 'result' in self.contribute:
-                print(content)
+                self._say(content)
             if 'context' in self.contribute:
                 self.add_message(context, content)  # its own message; a list-form text merges neighbours when done
         if self.var_def:  # `def` binds the result even when it is empty
-            logging.debug(f'Defining variable {self.var_def} with value {content}')
+            logger.debug('Defining variable %s', self.var_def)  # the name only: the value may be request data
             context[self.var_def] = content
 
     def _execute_defs(self, context: dict, verbose: bool = False):
@@ -436,7 +454,7 @@ class PDLText(TextCollator, PDLStructuredBlock):
     def _contribute_string(self, text: str, context: dict):
         '''A string item prints / joins the context according to the `contribute` of its containing text block'''
         if 'result' in self.contribute:
-            print(text)
+            self._say(text)
         if 'context' in self.contribute:
             self.add_message(context, text, merge=True)
 
@@ -461,16 +479,14 @@ class PDLRead(PDLObject, PDLStructuredBlock):
     def execute(self, context: dict, verbose: bool = False):
         self._execute_defs(context, verbose)
         resolved = resolve_variable_reference(self.read_from, context)
-        if resolved is not self.read_from:  # legacy `{ $name }`: the path is used exactly as it is given
-            file_name = resolved
+        if resolved is not self.read_from:  # legacy `{ $name }`: the variable's value, contained like any `read` path
             if verbose:
-                logging.debug(f'Reading {file_name} from context')
-            with open(file_name) as file:
-                content = file.read()
+                logger.debug('read: reading a file named by a context variable')
+            content = self._read_file(resolved)
         elif self.read_from is not None:  # a value was written in the PDL file, so it must name a file
             read_from = evaluate(self.read_from, context)
-            if not self._is_valid_path(read_from):
-                raise ValueError(f'read {self.read_from!r} evaluated to an empty/invalid path: {read_from!r}')
+            if read_from == '':  # name the expression the author wrote, never a value
+                raise ValueError(f'read {self.read_from!r} gave an empty/invalid path')
             content = self._read_file(read_from)
         else:  # `read:` with no value is the only case that asks the user for input
             if not getattr(self.program, 'allow_stdin_read', True):
@@ -484,30 +500,13 @@ class PDLRead(PDLObject, PDLStructuredBlock):
         self._handle_execution_contribution(content, context)
         return content
 
-    @staticmethod
-    def _is_valid_path(value) -> bool:
-        '''Whether an evaluated `read` value can be used as a path (a non-empty string or a path-like object)'''
-        if isinstance(value, str):
-            return bool(value)  # an expression that evaluated to '' is an author mistake, not an empty prompt
-        try:
-            Path(value)
-        except TypeError:
-            return False
-        return True
-
     def _read_file(self, read_from) -> str:
-        '''Read a file named in the PDL file (relative paths are relative to the PDL file's directory)'''
-        try:
-            path = Path(read_from)
-        except TypeError as exc:
-            raise ValueError(f'read expects a file path or no value, got {read_from!r}') from exc
-        if not path.is_absolute():
-            path = self.program.base_dir / path
+        '''Read a file named in the PDL file, refusing anything outside the program's base_dir'''
+        path = self._open_path(read_from, 'read file')
         try:
             return path.read_text(encoding='utf-8')
-        except FileNotFoundError:
-            raise FileNotFoundError(f'File not found: {path}') from None
-
+        except FileNotFoundError:  # removed between the check and the read
+            raise FileNotFoundError(f'read file does not exist: {path}') from None
 
 class PDLRepeat(PDLObject, PDLStructuredBlock):
     '''
@@ -602,6 +601,7 @@ class PDLRepeat(PDLObject, PDLStructuredBlock):
             raise ValueError(f'repeat maxIterations must be an integer, got {max_iterations!r}')
         results = []
         index = 0
+        budget = self._budget()
         while True:
             if max_iterations is not None and index >= max_iterations:
                 break
@@ -616,6 +616,8 @@ class PDLRepeat(PDLObject, PDLStructuredBlock):
             if for_items:
                 for name, values in for_items.items():
                     context[name] = values[index]
+            if budget is not None:
+                budget.count_iteration()  # one total for every loop in the request, however each one stops
             results.append(self.body.execute(context, verbose=verbose))
             index += 1
             if self.until is not None and self._condition('until', self.until, context):
@@ -680,11 +682,8 @@ class PDLModel(PDLObject, PDLStructuredBlock):
 
     def execute(self, context: dict, verbose: bool = False):
         self._execute_defs(context, verbose)
-        source_phrase = ''
-        if self.input:
-            source_phrase = f' from {self.input}'
         if verbose:
-            logging.debug(f'Executing model: {self.model} using {context}{source_phrase}')
+            logger.debug('Executing model %s', self.model)
         response = '.. model response ..'
         self._handle_execution_contribution(response, context)
         return response
@@ -731,18 +730,16 @@ class PDFRead(PDLObject, PDLStructuredBlock):
         source = self.resolve_references(context)
         if self.read_mode in ['PDF_filename_ocr', 'PDF_filename_txt']:
             if verbose:
-                logging.debug(f'Reading PDF content ({self.read_mode}) from filename (in context or given)')
-            if not source:
-                raise ValueError('PDF file path is empty or None')
-            try:
-                file_bytes = Path(source).read_bytes()
-            except FileNotFoundError:
-                raise FileNotFoundError(f'PDF file does not exist: {source}') from None
+                logger.debug('Reading PDF content (%s) from a file', self.read_mode)
+            path = self._open_path(source, 'PDF file')  # raises before extraction
+            file_bytes = path.read_bytes()
         else:
             if verbose:
-                logging.debug(f'Reading PDF content ({self.read_mode}) from bytes ({self.read_from}) in context')
+                logger.debug('Reading PDF content (%s) from bytes in the context', self.read_mode)
             file_bytes = self._pdf_bytes(source)
-        content = extract_pdf_text(file_bytes, via_ocr)
+        budget = self._budget()
+        page_cap = {'max_pages': budget.limits.max_pdf_pages} if budget is not None else {}
+        content = extract_pdf_text(file_bytes, via_ocr, **page_cap)
         self._handle_execution_contribution(content, context)
         return content
 
@@ -922,7 +919,11 @@ class PDLProgram(PDLObject, PDLStructuredBlock):
     INTERNAL_CACHE_NAME = '*'
     KEYS = frozenset({'text'})  # the top level also accepts `cache` and `server`, passed as extra keys
 
-    def __init__(self, pdl: dict, dispatcher: ParseDispatcher = None, initial_context: dict = None, base_dir=None):
+    def __init__(self, pdl: dict,
+                 dispatcher: ParseDispatcher = None,
+                 initial_context: dict = None,
+                 base_dir=None,
+                 allow_any_path=False):
         validate_block_keys(pdl, PDLProgram, extra_keys=('cache', 'server'))
         if dispatcher is None:
             self.dispatcher = ParseDispatcher()
@@ -930,6 +931,10 @@ class PDLProgram(PDLObject, PDLStructuredBlock):
             self.dispatcher = dispatcher
         # Relative paths written in the PDL file resolve from here; the CLI passes the PDL file's directory
         self.base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
+        self.allow_any_path = allow_any_path  # the operator's opt-out from file containment (paths.py)
+        self.quiet = False  # set for service requests: blocks print nothing (see PDLObject._say)
+        self.budget = None  # set for service requests: the request's limits.RequestBudget
+
         self.text = PDLText(pdl, self)
         self.cache = pdl.get('cache')
         self._get_common_attributes(pdl)
@@ -951,7 +956,7 @@ class PDLProgram(PDLObject, PDLStructuredBlock):
         self.text.resolve_roles(self.role)
 
     def execute(self, verbose: bool = False):
-        if verbose:
+        if verbose and not self.quiet:
             print(f'Executing: {self.description}')
         # The inner PDLText owns the top-level `defs` / `def`, so they take effect exactly once here
         return self.text.execute(self.evaluation_environment, verbose=verbose)

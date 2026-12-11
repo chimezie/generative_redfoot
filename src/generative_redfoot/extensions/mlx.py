@@ -120,7 +120,7 @@ class CachePrep(PDLModel):
             # Cut in place on purpose: the rest of the program continues from this truncated message
             users[0]['content'] = users[0]['content'].split(f'{{{self.prefix_marker}}}')[0]
             if verbose:
-                print(f"Separating at prefix marker: {self.prefix_marker}: '.. {users[0]['content'][-20:]}'")
+                self._say(f"Separating at prefix marker: {self.prefix_marker}: '.. {users[0]['content'][-20:]}'")
         # Pin the date into the cache metadata too: templates that use `date_string` must render the same text after
         # midnight, or the freshly rendered prompt no longer starts with the stored prefix
         template_kwargs = {'date_string': today_string()}
@@ -153,7 +153,7 @@ class CachePrep(PDLModel):
             },
         )
         if verbose:
-            print(f'\nSaved prompt cache to {self.file}')
+            self._say(f'\nSaved prompt cache to {self.file}')
 
 
 class MLXModelEvaluationBase(PDLModel):
@@ -184,7 +184,7 @@ class MLXModelEvaluationBase(PDLModel):
             model_path = ctx.metadata['model']
             tokenizer_config = json.loads(ctx.metadata['tokenizer_config'])
             if verbose:
-                print(f'Set cache to content from {ctx.file} for {model_path}')
+                self._say(f'Set cache to content from {ctx.file} for {model_path}')
         model, tokenizer = backend.load(model_path, tokenizer_config)
         if self.draft_model:
             draft, draft_tokenizer = backend.load(self.draft_model)
@@ -192,7 +192,7 @@ class MLXModelEvaluationBase(PDLModel):
                 raise ValueError('Draft model tokenizer does not match model tokenizer.')
             ctx.draft = draft
             if verbose:
-                print(f'Using draft model: {self.draft_model}')
+                self._say(f'Using draft model: {self.draft_model}')
 
         spec = program.cache
         if ctx.kind != 'named' and spec == PDLProgram.INTERNAL_CACHE_NAME:
@@ -205,14 +205,14 @@ class MLXModelEvaluationBase(PDLModel):
                     'cache': backend.make_cache(model, draft_model=ctx.draft),
                 }
                 if verbose:
-                    print('Using internal cache for prompts')
+                    self._say('Using internal cache for prompts')
             ctx.kind, ctx.cache, ctx.state = 'internal', state['cache'], state
         elif ctx.kind != 'named' and isinstance(spec, str):
             ctx.kind = 'external'
             ctx.file = spec
             ctx.cache, _ = backend.load_cache(spec)
             if verbose:
-                print(f'Using external cache for prompts: {spec}')
+                self._say(f'Using external cache for prompts: {spec}')
         if (
             ctx.kind in ('named', 'external')
             and ctx.draft is not None
@@ -226,6 +226,8 @@ class MLXModelEvaluationBase(PDLModel):
         return model, tokenizer, ctx
 
     def generate(self, messages: list[dict], verbose: bool = False, parameters: dict | None = None) -> str:
+        if (budget := self._budget()) is not None:
+            budget.check_deadline()  # a request past its deadline starts no further model calls
         backend = self.program.backend
         parameters = self.parameters if parameters is None else parameters
         model, tokenizer, ctx = self._load(verbose, parameters)
@@ -252,7 +254,7 @@ class MLXModelEvaluationBase(PDLModel):
                 tokens = tokenizer.encode(prompt[len(prefix) :], add_special_tokens=False)  # as mlx_lm.generate does
                 cache, cached_tokens = ctx.cache, backend.cache_length(ctx.cache) or 0
             else:
-                logger.warning(f'Prompt does not start with the prefix cached in {ctx.file}; generating uncached')
+                logger.warning('Prompt does not start with the prefix cached in %s; generating uncached', ctx.file)
                 tokens = encode_prompt(tokenizer, prompt)
         else:
             tokens = full = encode_prompt(tokenizer, render(messages))
@@ -268,7 +270,7 @@ class MLXModelEvaluationBase(PDLModel):
                     backend.trim(ctx.cache, len(held) - shared)  # conversation diverged: drop the stale tail
                 tokens, cache, cached_tokens = full[shared:], ctx.cache, shared
         if verbose:
-            print(
+            self._say(
                 f'Sending {len(tokens):,} tokens ({cached_tokens:,} already cached) to {self.model}; '
                 f'parameters: {parameters}'
             )
@@ -308,26 +310,27 @@ class MLXModelEvaluation(MLXModelEvaluationBase):
         if not messages and self.model not in self.program.cache_lookup:
             raise ValueError('No context found for model evaluation.')
         if self.cot_prefix:
-            print(f'### Adding Chain-of Thought Few Shot examples specified in {self.cot_prefix} ###')
-            with open(self.cot_prefix) as cot_content:
+            self._say(f'### Adding Chain-of Thought Few Shot examples specified in {self.cot_prefix} ###')
+            with self._open_path(self.cot_prefix, 'cot_prefix file').open(encoding='utf-8') as cot_content:
                 insert_cot_messages(messages, json.load(cot_content))
         if verbose:
-            from pprint import pprint  # noqa: PLC0415
+            from pprint import pformat  # noqa: PLC0415
 
-            print('Generating response using ..')
-            pprint([{k: v if k == 'role' else truncate_long_text(v)} for i in messages for k, v in i.items()])
+            self._say('Generating response using ..')
+            shown = [{k: v if k == 'role' else truncate_long_text(v)} for i in messages for k, v in i.items()]
+            self._say(pformat(shown))
         else:
-            print('Generating response ... ')
+            self._say('Generating response ... ')
         if self.alpha_one:
             response = self._alpha_one_response(messages, verbose, parameters)
         else:
             response = self.generate(messages, verbose=verbose, parameters=parameters)
         if verbose:
-            print(f'Executing model: {self.model} using context {context} - (via mlx)-> >\n{response}')
+            self._say(f'Executing model: {self.model} using context {context} - (via mlx)-> >\n{response}')
         self._handle_execution_contribution(response, context)
         if 'context' not in self.contribute:
             if verbose:
-                print('Clearing context ...')
+                self._say('Clearing context ...')
             context['_'] = []
         return response
 
@@ -336,6 +339,8 @@ class MLXModelEvaluation(MLXModelEvaluationBase):
         Alpha-One reasoning via alpha_one_mlx. Carried over from the previous implementation; revisiting it against
         current alpha_one_mlx / mlx-lm is deferred (it is a separate effort), so it is unverified.
         '''
+        if (budget := self._budget()) is not None:
+            budget.check_deadline()
         try:
             from alpha_one_mlx.models import (  # noqa: PLC0415
                 average_thinking_tokens,
@@ -362,13 +367,13 @@ class MLXModelEvaluation(MLXModelEvaluationBase):
             threshold = int(max_tokens - alpha * self.alpha_one['thinking_token_length'])
         else:
             num_avg_thinking_tokens = average_thinking_tokens(thinking_parser, messages)
-            logger.info(f'Average thinking tokens length so far: {num_avg_thinking_tokens}')
+            logger.info('Average thinking tokens length so far: %s', num_avg_thinking_tokens)
             threshold = int(max_tokens - alpha * int(num_avg_thinking_tokens))
-        logger.debug(f'Using threshold: {threshold}')
+        logger.debug('Using threshold: %s', threshold)
         prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         wait_words = self.alpha_one.get('wait_words', configuration.slow_thinking_stop_words)
         if verbose:
-            print(f'Using parameters: {parameters} and {self.alpha_one} for {self.model}')
+            self._say(f'Using parameters: {parameters} and {self.alpha_one} for {self.model}')
         response = alpha_one(
             model,
             tokenizer,
@@ -389,11 +394,12 @@ class MLXModelEvaluation(MLXModelEvaluationBase):
         if parsed := thinking_parser.break_llm_response_parts(response):
             thoughts, answer = parsed
             logger.debug(
-                f'Final thinking tokens length: {len(tokenizer.encode(thoughts, add_special_tokens=False))}.  '
-                f'Non-thinking tokens length: {len(tokenizer.encode(answer, add_special_tokens=False))}'
+                'Final thinking tokens length: %d.  Non-thinking tokens length: %d',
+                len(tokenizer.encode(thoughts, add_special_tokens=False)),
+                len(tokenizer.encode(answer, add_special_tokens=False)),
             )
         else:
-            logger.warning(f'Unable to discern thinking tokens from {len(response):,} characters')
+            logger.warning('Unable to discern thinking tokens from %d characters', len(response))
         return response
 
 
@@ -407,11 +413,11 @@ class MLXAPSModel(MLXModelEvaluationBase):
         self._execute_defs(context, verbose)
         msg = context['_'][-1].copy()
         if verbose:
-            print('Extracting individual facts, statements, and ideas from using ', truncate_long_text(msg['content']))
+            self._say('Extracting individual facts, statements, and ideas from', truncate_long_text(msg['content']))
         else:
-            print('Generating response ... ')
+            self._say('Generating response ... ')
         if '<think>' in msg['content']:
-            print('Removing <think> tags from input ...')
+            self._say('Removing <think> tags from input ...')
             msg['content'] = msg['content'].split('</think>')[-1].strip()
         msg['content'] = create_propositions_input(msg['content'])
         msg['role'] = 'user'
@@ -420,6 +426,6 @@ class MLXAPSModel(MLXModelEvaluationBase):
         self._handle_execution_contribution(response, context)
         if 'context' not in self.contribute:
             if verbose:
-                print('Clearing context ...')
+                self._say('Clearing context ...')
             context['_'] = []
         return response
