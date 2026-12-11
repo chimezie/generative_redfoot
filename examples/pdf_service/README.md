@@ -47,6 +47,17 @@ reaches the service log (`/tmp/pdf_service.log`), which records each request's i
 response carries the same id as `instance` (`urn:uuid:...`); look it up in the log to see the exception type and where
 it was raised.
 
+## Edit it as blocks
+
+The [PDL editor](../../README.md#pdl-editor) shows `service.pdl` as blocks (any OS, no model is run).  From this
+directory:
+
+```bash
+redfoot-editor --root .
+```
+
+Saving a changed program drops the YAML comments in `service.pdl`, so work on a copy to keep them.
+
 ## Adapting it
 
 - Change the prompts in `prompts/`; restart the service so the prefix cache is rebuilt.

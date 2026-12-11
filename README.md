@@ -2,6 +2,8 @@
 A generative, conversational workflow and multi-agent system using [PDL](https://github.com/IBM/prompt-declaration-language)
 and [mlx-lm](https://github.com/ml-explore/mlx-lm): declarative YAML programs that chain local LLM calls, with prompt
 libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt caching, and one-file web services.
+Programs can be written as text or viewed and changed as blocks in the browser with the included
+[PDL editor](#pdl-editor).
 
 ## Table of Contents
 - [Introduction](#generative-redfoot)
@@ -11,6 +13,11 @@ libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt 
 - [Usage](#usage)
   - [Sampling parameters](#sampling-parameters)
   - [Block reference](#block-reference)
+- [PDL editor](#pdl-editor)
+  - [A first session](#a-first-session)
+  - [The window](#the-window)
+  - [Files and saving](#files-and-saving)
+  - [Running it on another machine](#running-it-on-another-machine)
 - [PDL compatibility](#pdl-compatibility)
 - [Caching](#caching)
 - [Service Deployment](#service-deployment)
@@ -31,7 +38,6 @@ libraries ([WordLoom](https://github.com/OoriData/WordLoom)), PDF input, prompt 
 - [Development and testing](#development-and-testing)
 - [Upgrading from 0.3](#upgrading-from-03)
 - [Upgrading from 0.2](#upgrading-from-02)
-- [PDL editor](#pdl-editor)
 - [Roadmap](#roadmap)
 
 For a detailed explanation of design patterns enabled by Generative Redfoot, see the [Design Patterns](design_patterns.md) documentation.
@@ -82,6 +88,9 @@ uv pip install .                 # core: PDL interpreter, mlx-lm, WordLoom, Fast
 uv pip install '.[pdf]'          # + PDF reading via PyMuPDF (OCR modes also need Tesseract, see below)
 uv pip install '.[gemma_aps]'    # + nltk for the proposition-segmentation model
 ```
+
+The core install includes the [PDL editor](#pdl-editor), `redfoot-editor`.  It never runs a model, so it works on
+any platform.
 
 Alpha One reasoning needs [alpha-one-mlx](https://github.com/chimezie/alpha-one-mlx), which is not on PyPI;
 install it separately with `uv pip install git+https://github.com/chimezie/alpha-one-mlx`.
@@ -210,6 +219,102 @@ as a user message.  Every block returns its result; `def` binds it, and `defs` e
 ones can use earlier ones (a `defs` entry overwrites a variable of the same name, including one passed with `-v`
 or bound from a request).  A key a block does not recognise is rejected when the program is built, with a suggestion
 for the closest valid spelling.  `structured_output` blocks (Toolio) were removed in 0.3.
+
+## PDL editor
+
+`redfoot-editor` is a local web editor that shows a PDL program as blocks, using
+[Blockly](https://docs.blockly.com/) (version 13.5.0, included in the package; nothing is fetched at run time).  Use it
+to see how a program fits together, to change one without minding YAML indentation, or to start a new one.  It edits
+programs and does not run them: run the saved file with `generative_redfoot`.
+
+![The PDL editor showing the PDF service example: the YAML and problems on the left, the program as blocks on the right](https://raw.githubusercontent.com/chimezie/generative_redfoot/main/docs/pdl_editor.png)
+
+```bash
+redfoot-editor --root examples
+```
+
+Then open <http://127.0.0.1:8710/>.  Stop the editor with Ctrl+C.
+
+| Option | Default | Notes |
+|---|---|---|
+| `--root` | `$GENERATIVE_REDFOOT_ROOT`, else the current directory | only `.pdl`, `.yaml` and `.yml` files under it can be opened or saved |
+| `--host` | `127.0.0.1` | there is **no login**: anyone who can reach the address can read and overwrite those files |
+| `--port` | 8710 | |
+| `--extension` | none | as for `generative_redfoot`; extension blocks are drawn from their class (see [Showing an extension in the editor](#showing-an-extension-in-the-editor)) |
+
+### A first session
+
+From a checkout of this repository, work on a copy of the [PDF service example](examples/pdf_service/), because saving
+a changed program drops its YAML comments:
+
+```bash
+cp -r examples/pdf_service my_service
+```
+
+```bash
+redfoot-editor --root my_service
+```
+
+1. Open <http://127.0.0.1:8710/>, choose `service.pdl` in the list and press **Open**.  The program block holds the
+   `cache`, `server` and `text` sections, and the panel at the left shows the same program as YAML.
+2. In the `model` block near the bottom, click the `400` beside `max_tokens`, type `600` and press Enter.  The YAML
+   follows, and a dot after the file name marks unsaved changes.
+3. On the `server` block, press the arrow button beside its title to show the empty optional fields.  Type `0` in
+   `max_tokens` there: **Problems** lists `server max_tokens must be a positive whole number`, and the block gets a
+   warning icon.  Clear the field again.
+4. Press **Save**, and confirm that the comments may be dropped.
+
+The saved file is an ordinary PDL program.  Stop the editor and run it as in the
+[example's instructions](examples/pdf_service/README.md) (this needs Apple Silicon):
+
+```bash
+cd my_service
+```
+
+```bash
+generative_redfoot --verbose service.pdl
+```
+
+### The window
+
+- **Toolbox.**  Drag blocks from it into the program block.  **Text** holds literal text, values and variable
+  definitions; **Blocks** the block types of the [block reference](#block-reference); **Program** the `cache` and
+  `server` sections; **Extensions**, shown when `--extension` is given, the blocks of those plugins.  Blocks that are
+  not attached to the program block are greyed out and not saved.
+- **Fields.**  Blocks show their main fields; the arrow button on a block's title shows the empty optional ones too.
+  `parameters`, `alpha_one` and `repeat`'s `for` have a **+** button that adds a name / value row.  Values are typed as
+  one line of YAML.  To give the whole value as an expression instead, remove the rows and type it into the field
+  itself.
+- **YAML and problems.**  The panel at the left shows the YAML that would be saved (the **YAML** button hides it) and
+  the problems the interpreter's parser finds in it.  Click a problem to select its block, which also carries a
+  warning icon with the message.  Problems do not stop you saving, so unfinished work can be kept.
+- **What blocks cannot show.**  The diagram never shows YAML text; the side panel does.  A key a block has no field for
+  (a typo, or a value its field cannot hold, such as `role: tool`) appears in the block's **other keys** rows, where
+  you can fix or remove it.  A number, list or plain mapping where a block may stand is a one-line **value** block.
+- **Extensions that are not loaded.**  Their blocks are **placeholders** naming the key ("not loaded:
+  critique_model").  A placeholder can be moved or deleted, and is saved back unchanged, but cannot be edited until
+  the editor is started with that `--extension`.  An unusual `cache` or `server` section is kept the same way.
+
+### Files and saving
+
+- **New** starts an empty program.  **Save** asks for a name the first time; **Save as** writes a copy under a new
+  name.  Names are relative to `--root`, their folder must already exist, and an existing file is not overwritten by
+  **Save as** under a different name.
+- Saving a changed program rewrites the file: **YAML comments, blank lines and quoting style are lost** (you are asked
+  first when the file has comments).  Key order is kept, and saving an unchanged program leaves the file alone.
+- Saving is refused if the file changed on disk after you opened it.
+- The list leaves out hidden files and folders, `node_modules`, `__pycache__`, `venv`, `dist` and `build`, and links
+  that lead outside `--root`.  Files over 1 MB cannot be opened.  Reload the page to see files added since it loaded.
+- The editor never runs a model, reads a prompt file or opens a PDF.
+
+### Running it on another machine
+
+Keep the editor on its default address and forward the port over SSH, rather than exposing it with `--host`.  Start
+`redfoot-editor` on the remote machine, then on your own run the following and open <http://127.0.0.1:8710/>:
+
+```bash
+ssh -L 8710:127.0.0.1:8710 user@remote-host
+```
 
 ## PDL compatibility
 
@@ -1021,42 +1126,6 @@ the code it shows changes (the CLI, `ParseDispatcher`, `extension_api.py` or `ex
 - Unknown block keys are now rejected before the block is built, with a suggestion for the closest valid spelling.
   A subclass of a checked block is checked against its inherited keys; only classes that declare neither `KEYS` nor
   `TRIGGER_KEYS` are unchecked.
-
-## PDL editor
-
-`redfoot-editor` is a local web editor that shows a PDL program as blocks, using
-[Blockly](https://docs.blockly.com/) (version 13.5.0, included in the package; nothing is fetched at run time).
-
-```bash
-redfoot-editor --root examples
-```
-
-Then open <http://127.0.0.1:8710/>.  Pick a file and **Open** it, or start with **New**; drag blocks from the toolbox
-into the program block.  The panel at the side shows the YAML that would be saved and the problems the interpreter's
-parser finds in it (click one to select its block).  Blocks that are not attached to the program block are greyed out
-and not saved.
-
-| Option | Default | Notes |
-|---|---|---|
-| `--root` | `$GENERATIVE_REDFOOT_ROOT`, else the current directory | only `.pdl`, `.yaml` and `.yml` files under it can be opened or saved |
-| `--host` | `127.0.0.1` | there is **no login**: anyone who can reach the address can read and overwrite those files |
-| `--port` | 8710 | |
-| `--extension` | none | as for `generative_redfoot`; extension blocks are drawn from their class (see [Showing an extension in the editor](#showing-an-extension-in-the-editor)) |
-
-- The editor never runs a model, reads a prompt file or opens a PDF.
-- Saving a changed program rewrites the file: **YAML comments, blank lines and quoting style are lost** (you are asked
-  first when the file has comments).  Key order is kept, and saving an unchanged program leaves the file alone.
-- The diagram never shows YAML text; the side panel does.  A key a block has no field for (a typo, or a value its
-  field cannot hold, such as `role: tool`) appears in the block's **other keys** rows, where you can fix or remove it.
-  A number, list or plain mapping where a block may stand is a one-line **value** block.
-- A block of an extension that was not loaded is a **placeholder** naming its key ("not loaded: critique_model").  It
-  can be moved or deleted, and is saved back unchanged, but cannot be edited until the editor is started with that
-  `--extension`.  An unusual `cache` or `server` section is kept the same way.
-- Blocks show their main fields; the arrow button on a block's title shows the empty optional ones too.
-- `parameters`, `alpha_one` and `repeat`'s `for` have a **+** button that adds a name / value row.  Values are typed as one line of
-  YAML.  To give the whole value as an expression instead, remove the rows and type it into the field itself.
-- Blocks with problems carry a warning icon with the message.
-- Saving is refused if the file changed on disk after you opened it.
 
 ## Roadmap
 
