@@ -479,7 +479,7 @@ class PDLRead(PDLObject, PDLStructuredBlock):
     def execute(self, context: dict, verbose: bool = False):
         self._execute_defs(context, verbose)
         resolved = resolve_variable_reference(self.read_from, context)
-        if resolved is not self.read_from:  # legacy `{ $name }`: the path is used exactly as it is given
+        if resolved is not self.read_from:  # legacy `{ $name }`: the variable's value, contained like any `read` path
             if verbose:
                 logger.debug('read: reading a file named by a context variable')
             content = self._read_file(resolved)

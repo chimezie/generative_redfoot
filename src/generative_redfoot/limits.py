@@ -5,9 +5,9 @@ A request must not be able to make a service read, loop, generate, render or wai
 a finite default that the operator may change in the PDL `server` section and a request cannot raise:
 
 - `max_request_bytes`: largest request body, however it is sent (413)
-- `max_repeat_iterations`: `repeat` iterations per request, shared by every loop in the program
+- `max_repeat_iterations`: `repeat` iterations per request, shared by every loop in the program (422)
 - `max_tokens`: ceiling on a model block's `max_tokens`; larger values are clamped to it
-- `max_pdf_pages`: longest PDF a block will extract
+- `max_pdf_pages`: longest PDF a block will extract (422)
 - `max_concurrent_requests`: requests in flight; more are refused at once (503) rather than queued
 - `request_timeout_seconds`: the client gets a 504 after this, and the program starts no further model calls
 
@@ -21,7 +21,10 @@ from dataclasses import dataclass, fields
 
 
 class LimitExceededError(ValueError):
-    '''A request went over one of the service's resource limits; a service answers with an error, never a hang'''
+    '''
+    A request went over one of the service's resource limits; a service answers with an error, never a hang.  The
+    message is fixed text naming the limit, never request data, because a service returns it as the problem's detail.
+    '''
 
 
 class DeadlineExceededError(LimitExceededError):

@@ -16,7 +16,7 @@ MAX_REPEAT_ITERATIONS = 'max_repeat_iterations'  # total per request, shared by 
 MAX_TOKENS = 'max_tokens'  # ceiling on a model block's `max_tokens` (clamped, or the request fails)
 MAX_CONCURRENT_REQUESTS = 'max_concurrent_requests'  # requests beyond this get 503 instead of queueing
 REQUEST_TIMEOUT_SECONDS = 'request_timeout_seconds'  # the client gets an error once this has passed
-MAX_PDF_PAGES = 'max_pdf_pages'  # longer PDFs fail the request
+MAX_PDF_PAGES = 'max_pdf_pages'  # longer PDFs fail the request (422)
 
 # Every cap must also have a finite default. The tests only require each default to be below these (generous) values
 DEFAULT_REQUEST_BYTES_BELOW = 64 * 1024 * 1024

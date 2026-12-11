@@ -34,6 +34,8 @@ from generative_redfoot.prompts import ROOT_ENV
 def main(root, host, port, extensions):
     '''Edit PDL (Prompt Declaration Language) programs as blocks in a web browser.'''
     root = (root or Path(os.environ.get(ROOT_ENV) or Path.cwd())).resolve()
+    if not root.is_dir():  # --root is checked by click; the environment variable is not
+        raise click.ClickException(f'{ROOT_ENV} is not a directory: {root}')
     dispatcher = make_dispatcher()
     load_extensions(extensions, dispatcher)
     allowed_hosts = LOCAL_HOSTS

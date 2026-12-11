@@ -28,6 +28,14 @@ def test_defaults_to_the_loopback_address_and_loads_extensions(tmp_path, served)
     assert served['run']['host'] == '127.0.0.1'
 
 
+def test_a_root_from_the_environment_that_is_not_a_directory_stops_the_editor(tmp_path, monkeypatch, served):
+    monkeypatch.setenv(cli.ROOT_ENV, str(tmp_path / 'missing'))
+    result = CliRunner().invoke(cli.main, [])
+    assert result.exit_code == 1
+    assert cli.ROOT_ENV in result.output and 'Traceback' not in result.output
+    assert 'app' not in served
+
+
 def test_exposing_the_editor_warns(tmp_path, served):
     result = CliRunner().invoke(cli.main, ['--root', str(tmp_path), '--host', '0.0.0.0'])  # noqa: S104 (never actually bound)
     assert result.exit_code == 0, result.output

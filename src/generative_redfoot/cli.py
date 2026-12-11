@@ -30,7 +30,7 @@ from fastapi.responses import Response
 from generative_redfoot.extensions.loom import WorldLoomRead
 from generative_redfoot.extensions.mlx import CachePrep, MLXAPSModel, MLXModelEvaluation
 from generative_redfoot.generation import GenerationDefaults, MLXBackend
-from generative_redfoot.limits import DeadlineExceededError, Limits, RequestBudget
+from generative_redfoot.limits import DeadlineExceededError, LimitExceededError, Limits, RequestBudget
 from generative_redfoot.object_pdl_model import (
     ParseDispatcher,
     PDFRead,
@@ -231,8 +231,9 @@ def build_app(
         '''
         Run the PDL program with the request body bound to `request_body_marker` (and, for form posts, each form
         field bound to its name) and return the final assistant message as plain text.
-        Errors are problem+json: 400 for bad request data, 415 for an unexpected content type and 500 for any
-        failure running the program.
+        Errors are problem+json: 400 for bad request data, 415 for an unexpected content type, 422 for a request
+        that goes over `max_repeat_iterations` or `max_pdf_pages`, 504 past `request_timeout_seconds` and 500 for any
+        other failure running the program.
         '''
         nonlocal in_flight
         request_id = uuid4()  # unique identifier for log correlation
@@ -326,6 +327,9 @@ def build_app(
             return Response(str(messages[-1]['content']), media_type='text/plain')
         except (TimeoutError, DeadlineExceededError) as e:
             return problem_response(logger, request_id, e, status=504)
+        except LimitExceededError as e:  # the request asked for too much: not a service failure, so no stack frames
+            logger.warning('Request %s: refused, %s', request_id, e)  # fixed text naming the limit, no request data
+            return problem(422, incident=request_id, detail=str(e))
         except ClientInputError as e:
             return problem_response(logger, request_id, e, status=400)
         except Exception as e:  # noqa: BLE001

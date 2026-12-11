@@ -16,6 +16,7 @@ or select a group with `-k`, for example `-k loop`.
 '''
 
 import asyncio
+import logging
 import threading
 import time
 
@@ -112,6 +113,21 @@ def test_repeat_iterations_are_capped():
     A loop whose `maxIterations` exceeds the `max_repeat_iterations` server key is refused.
     '''
     assert_refused(post(loop(50), server={names.MAX_REPEAT_ITERATIONS: 10}, **text_body('body')))
+
+
+def test_a_limit_breach_is_a_422_naming_the_limit(caplog):
+    '''
+    A request over `max_repeat_iterations` is answered 422 with a problem response whose detail names the limit, and
+    the service log records it as a warning without an error record.
+    '''
+    with caplog.at_level(logging.DEBUG):
+        response = post(loop(50), server={names.MAX_REPEAT_ITERATIONS: 10}, **text_body('body'))
+
+    assert response.status_code == 422
+    assert response.headers['content-type'].startswith('application/problem+json')
+    assert names.MAX_REPEAT_ITERATIONS in response.json()['detail']
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert any(names.MAX_REPEAT_ITERATIONS in record.getMessage() for record in caplog.records)
 
 
 def test_repeat_iterations_are_capped_by_default():
@@ -302,6 +318,16 @@ def test_pdf_page_count_is_capped():
     An uploaded PDF with more pages than the `max_pdf_pages` server key is refused.
     '''
     assert_refused(post(READ_UPLOADED_PDF, server={names.MAX_PDF_PAGES: 2}, **pdf_upload(3)))
+
+
+def test_a_pdf_over_the_page_cap_is_a_422_naming_the_limit():
+    '''
+    A PDF with more pages than `max_pdf_pages` is answered 422 with a problem response whose detail names the limit.
+    '''
+    response = post(READ_UPLOADED_PDF, server={names.MAX_PDF_PAGES: 2}, **pdf_upload(3))
+
+    assert response.status_code == 422
+    assert names.MAX_PDF_PAGES in response.json()['detail']
 
 
 def test_pdf_page_count_is_capped_by_default():

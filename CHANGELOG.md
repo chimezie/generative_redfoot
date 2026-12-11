@@ -46,6 +46,8 @@ data in logs or errors, resource limits for services) and `redfoot-editor`, a bl
   no request values (see Security)
 - **Breaking:** more than `max_concurrent_requests` requests in flight get 503 instead of waiting; generation still runs
   one request at a time
+- A request over `max_repeat_iterations` or `max_pdf_pages` gets 422 with a `detail` naming the limit, logged as a
+  warning without stack frames
 - **Breaking:** file inclusion in a bare-filename loom is relative to, and confined to, the prompts directory instead
   of the project root (`file:schema.json`, not `file:prompts/schema.json`)
 - The service runs uvicorn without an access log, which would record request query strings
@@ -53,6 +55,8 @@ data in logs or errors, resource limits for services) and `redfoot-editor`, a bl
 - All logging goes through named loggers with lazy `%` arguments; ruff's `G` rules are on
 
 ### Fixed
+- `redfoot-editor` with `GENERATIVE_REDFOOT_ROOT` set to something that is not a directory exits with a message
+  instead of a traceback
 - A `PDF_*` block without PyMuPDF installed makes the CLI exit with `<pdl file>: PDF reading requires the pymupdf
   package; install it with: pip install 'generative_redfoot[pdf]'` instead of an `ImportError` traceback
   (`MissingDependencyError`, an `ImportError` subclass; `--verbose` still shows the traceback)
@@ -67,7 +71,9 @@ longer use the program's authority:
 - No internals in error responses (CWE-209): problem+json with an incident id only
 - Resource limits (CWE-770): the `server` limits above, plus at most 32 million characters from one `${ ... }`
   evaluation and 16 MiB of included files per WordLoom load, everywhere
-- Expressions run in Jinja's `ImmutableSandboxedEnvironment`
+- Expressions run in Jinja's `ImmutableSandboxedEnvironment`.  Format widths and precisions past the output cap
+  (`str.format`, `str.format_map`, the `%` operator and the `format` filter, including `{0:>N}` and `%(name)Nd`) are
+  refused before the string is built
 - Dependency minimums: `jinja2>=3.1.6` (CVE-2025-27516), `starlette>=1.3.1` (CVE-2026-54283)
 
 ## [0.3.0] - 20261130

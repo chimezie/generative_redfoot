@@ -20,6 +20,7 @@ import json
 import re
 from collections.abc import Mapping
 from functools import wraps
+from string import Formatter
 
 from jinja2 import StrictUndefined, Undefined, UndefinedError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
@@ -28,9 +29,11 @@ EXPR_START = '${'
 EXPR_END = '}'
 LEGACY_REFERENCE_PATTERN = re.compile(r'^\$(?P<variable>[^\s]+)\s*$')
 MAX_RENDERED_CHARS = 32_000_000  # the largest string (or list) one evaluation may build
-_WIDENING_METHODS = frozenset({'center', 'ljust', 'rjust', 'zfill', 'expandtabs', 'format', 'format_map'})
-_PERCENT_WIDTH = re.compile(r'%[-#0 +]*(\d+|\*)?(?:\.(\d+|\*))?')  # width and precision of %-format specs
-_FORMAT_FIELD_NUMBERS = re.compile(r'\{[^{}]*?(\d+)[^{}]*\}')  # numbers inside `str.format` fields, e.g. {:>99}
+_WIDENING_METHODS = frozenset({'center', 'ljust', 'rjust', 'zfill', 'expandtabs'})  # str.format: see below
+# Width and precision of %-format specs, after an optional mapping key: '%5d', '%(name)5d', '%.*f'
+_PERCENT_WIDTH = re.compile(r'%(?:\([^)]*\))?[-#0 +]*(\d+|\*)?(?:\.(\d+|\*))?')
+_NESTED_FIELD = re.compile(r'\{([^{}]*)\}')  # a replacement field inside a format spec: the `{w}` of `{:>{w}}`
+_NUMBER = re.compile(r'\d+')
 
 
 class OutputTooLargeError(ValueError):
@@ -60,8 +63,57 @@ def _check_repetition(left, right) -> None:
                 raise OutputTooLargeError(f'an expression may build at most {MAX_RENDERED_CHARS:,} characters')
 
 
+def _check_str_format(template: str, args, kwargs) -> None:
+    '''
+    `'{:>99999999}'.format(1)` or `'{:>{}}'.format(1, n)`: widths and precisions written in a field's format spec, and
+    the arguments a spec takes them from.  Other arguments may be large numbers (`'{}'.format(5551234567)`).
+
+    Args:
+        template: the string whose `format` / `format_map` is called
+        args: positional arguments (for `format_map`, a one-item tuple holding the mapping)
+        kwargs: keyword arguments
+    '''
+    if len(args) == 1 and isinstance(args[0], Mapping) and not kwargs:  # format_map, or format with one mapping
+        named = {**args[0]}
+    else:
+        named = kwargs
+    automatic = 0  # the next argument a bare `{}` takes; the field itself comes before the fields in its spec
+
+    def argument(name: str):
+        nonlocal automatic
+        if name == '':
+            automatic += 1
+            return args[automatic - 1] if automatic - 1 < len(args) else None
+        key = re.split(r'[.\[]', name, maxsplit=1)[0]  # `{w[0]}`, `{w.real}`: the whole argument is checked
+        if key.isdigit():
+            return args[int(key)] if int(key) < len(args) else None
+        return named.get(key)
+
+    for _, field, spec, _ in Formatter().parse(template):
+        if field is None:  # literal text
+            continue
+        argument(field)  # keeps the automatic numbering in step
+        nested = _NESTED_FIELD.findall(spec or '')
+        written = _NESTED_FIELD.sub('', spec or '')
+        values = [number for name in nested for number in _numbers_in(argument(name))]
+        _refuse_large_numbers(*(int(number) for number in _NUMBER.findall(written)), *values)
+
+
+def _numbers_in(value, depth: int = 3):
+    '''The value itself, and the items of a list, tuple or mapping (a few levels down), for width checks'''
+    yield value
+    if depth and isinstance(value, Mapping):
+        value = value.values()
+    if depth and isinstance(value, list | tuple | type({}.values())):
+        for item in value:
+            yield from _numbers_in(item, depth - 1)
+
+
 def _check_percent_format(template, args) -> None:
-    '''`'%0*d' % (n, 1)` or `'%99999999d' % 1`: widths written in the template or taken from the arguments'''
+    '''
+    `'%0*d' % (n, 1)`, `'%99999999d' % 1` or `'%(a)99999999d' % {'a': 1}`: widths written in the template or taken
+    from the arguments.
+    '''
     if not isinstance(template, str):
         return
     specs = _PERCENT_WIDTH.findall(template)
@@ -86,9 +138,24 @@ class _BoundedEnvironment(ImmutableSandboxedEnvironment):
         owner, name = getattr(__obj, '__self__', None), getattr(__obj, '__name__', '')
         if isinstance(owner, str) and name in _WIDENING_METHODS:
             _refuse_large_numbers(*args, **kwargs)
-            if name.startswith('format'):  # widths written in the template itself: '{:>99999999}'.format(1)
-                _refuse_large_numbers(*(int(number) for number in _FORMAT_FIELD_NUMBERS.findall(owner)))
         return super().call(__context, __obj, *args, **kwargs)
+
+    def wrap_str_format(self, value):
+        '''
+        Jinja replaces `str.format` / `str.format_map` with a sandboxed wrapper when the attribute is read, so `call`
+        never sees the string; check the widths in the wrapper instead.
+        '''
+        wrapper = super().wrap_str_format(value)
+        if wrapper is None:
+            return None
+        template = value.__self__
+
+        @wraps(wrapper)
+        def bounded(*args, **kwargs):
+            _check_str_format(template, args, kwargs)
+            return wrapper(*args, **kwargs)
+
+        return bounded
 
 
 def _bounded_filter(filter_function, check):

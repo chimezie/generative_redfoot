@@ -520,9 +520,9 @@ the service from starting.
 | `server` key | Default | Over the limit |
 |---|---|---|
 | `max_request_bytes` | 16 MiB (16777216) | **413**, counted on the bytes received (a chunked body with no length too) |
-| `max_repeat_iterations` | 10000 | the request fails; one total per request, shared by every `repeat`, however it stops |
+| `max_repeat_iterations` | 10000 | **422**; one total per request, shared by every `repeat`, however it stops |
 | `max_tokens` | 32768 | a larger `max_tokens` (from the program or the request) is lowered to it |
-| `max_pdf_pages` | 1000 | the request fails |
+| `max_pdf_pages` | 1000 | **422** |
 | `max_concurrent_requests` | 8 | **503** at once instead of waiting |
 | `request_timeout_seconds` | 600 | **504**; the program starts no further model calls or loop iterations |
 
@@ -543,6 +543,8 @@ keeps them out of its log and output:
   ERROR record with the same id, the exception type and the stack frames (not the message).  A request whose own data
   is invalid (a path with a NUL byte) gets **400**; a failure running the program gets **500**.  The framework's own
   errors (**404**, **405**, a malformed form) are answered the same way.
+- A request over `max_repeat_iterations` or `max_pdf_pages` gets **422** with a `detail` naming the limit; the log has
+  a WARNING with the id and the same text, and no stack frames, since the service did not fail.
 
 ```json
 {"type": "about:blank", "title": "Internal Server Error", "status": 500,
